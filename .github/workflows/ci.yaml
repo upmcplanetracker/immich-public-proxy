@@ -33,7 +33,7 @@ jobs:
     name: Build ${{ matrix.name }} image
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # PACKAGE_VERSION: from package.json, used for the version image tag.
       # APP_VERSION: what the app reports and uses to cache-bust static files,
