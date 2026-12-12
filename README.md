@@ -27,3 +27,7 @@ Images (`linux/amd64`, `linux/arm64`):
 ## License
 
 AGPL-3.0, the same as upstream. See [LICENSE](LICENSE). Credit again to Alan Grainger for Immich Public Proxy, and to Dmytro Semenov for PhotoSwipe.
+
+## Hobby project
+
+I'm a hobbyist. This isn't meant for sale, and I never intend to make money from this fork.
