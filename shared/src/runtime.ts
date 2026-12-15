@@ -3,7 +3,7 @@ import type { Express, NextFunction, Request, Response } from 'express-serve-sta
 import { ConfigError, loadConfig, logEffectiveConfig } from './config/loader'
 import { getConfigOption, getNumericConfigOption } from './config/access'
 import { enforceMinimumImmichVersion } from './immich/client'
-import { describeError, getLogLevel, isLevelEnabled, log } from './utils/log'
+import { describeError, getLogLevel, isLevelEnabled, log, startHeartbeat } from './utils/log'
 import { maskPath } from './utils/mask'
 
 /*
@@ -151,6 +151,7 @@ export function listen (app: Express, label: string): Server {
 
   const server = app.listen(port, () => {
     log.info(label + ' listening on port ' + port)
+    startHeartbeat()
     enforceMinimumImmichVersion().catch(e => log.error('Immich version check failed', e))
   })
   return server

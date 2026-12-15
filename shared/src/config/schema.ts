@@ -310,6 +310,7 @@ export const RUNTIME_ENV = [
   { env: 'PUBLIC_BASE_URL', app: 'both', description: 'Public URL of IPP, no trailing slash. Used for og:image link previews; the upload service links back with it.' },
   { env: 'IPP_PORT', app: 'both', description: 'Port to listen on inside the container. Default 3000.' },
   { env: 'LOG_LEVEL', app: 'both', description: 'error | warn | info | debug | trace. Default info. debug adds a per-request access log and the full effective config.' },
+  { env: 'LOG_HEARTBEAT_MINUTES', app: 'both', description: 'Log a "Still active" line after this many minutes with no log output. Default 60, 0 turns it off. Info level, so hidden at LOG_LEVEL=warn or error.' },
   { env: 'TZ', app: 'both', description: 'Time zone for log timestamps, e.g. America/New_York. Default UTC.' },
   { env: 'IMMICH_API_KEY', app: 'upload', description: 'Only for the tag-uploads CLI.' }
 ] as const

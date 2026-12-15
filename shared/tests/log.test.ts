@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { configureLogging, describeError, getLogLevel, log, logTimestamp, parseLogLevel, setLogLevel } from '../src/utils/log'
+import { configureLogging, describeError, getLogLevel, log, logTimestamp, parseLogLevel, setLogLevel, startHeartbeat, stopHeartbeat } from '../src/utils/log'
 import { maskKey, maskPath } from '../src/utils/mask'
 
 afterEach(() => {
@@ -71,6 +71,49 @@ describe('log levels', () => {
     setLogLevel('info')
     expect(describeError(Object.assign(new Error('fetch failed'), { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') })))
       .toBe('fetch failed (cause: connect ECONNREFUSED 127.0.0.1:9)')
+  })
+})
+
+describe('heartbeat', () => {
+  afterEach(() => {
+    stopHeartbeat()
+    vi.useRealTimers()
+    configureLogging({})
+  })
+
+  const beats = (lines: Array<[string, string]>) => lines.filter(([, l]) => l.includes('Still active')).length
+
+  it('logs after an hour of silence, repeats, and restarts on other output', () => {
+    vi.useFakeTimers()
+    const lines = capture()
+    configureLogging({})
+    startHeartbeat()
+    log.info('start')
+    vi.advanceTimersByTime(59 * 60_000)
+    log.info('traffic')
+    vi.advanceTimersByTime(59 * 60_000)
+    expect(beats(lines)).toBe(0)
+    vi.advanceTimersByTime(60_000)
+    expect(beats(lines)).toBe(1)
+    expect(lines.at(-1)?.[1]).toMatch(/^\d{4}-\d{2}-\d{2} .* INFO {2}\[ipp\] Still active, nothing logged for 60 min$/)
+    vi.advanceTimersByTime(60 * 60_000)
+    expect(beats(lines)).toBe(2)
+  })
+
+  it('honours LOG_HEARTBEAT_MINUTES, 0 disables, junk warns', () => {
+    vi.useFakeTimers()
+    const lines = capture()
+    configureLogging({ LOG_HEARTBEAT_MINUTES: '0' })
+    startHeartbeat()
+    log.info('start')
+    vi.advanceTimersByTime(24 * 60 * 60_000)
+    expect(beats(lines)).toBe(0)
+    configureLogging({ LOG_HEARTBEAT_MINUTES: '5' })
+    log.info('start')
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(beats(lines)).toBe(1)
+    configureLogging({ LOG_HEARTBEAT_MINUTES: 'hourly' })
+    expect(lines.at(-1)?.[1]).toContain('LOG_HEARTBEAT_MINUTES="hourly"')
   })
 })
 

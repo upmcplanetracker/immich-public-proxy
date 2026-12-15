@@ -11,6 +11,8 @@ import dayjs from 'dayjs'
   - Timestamps are local time as set by `TZ` (e.g. `TZ=America/New_York`), with
     milliseconds and the UTC offset so lines stay unambiguous across DST changes.
   - error and warn go to stderr, everything else to stdout.
+  - After `LOG_HEARTBEAT_MINUTES` (default 60, 0 = off) with nothing written, a
+    "Still active" info line is logged, and again after each further quiet period.
   - `log(...)` is the same as `log.info(...)`, kept so existing call sites work.
 */
 
@@ -24,6 +26,14 @@ const ALIASES: Record<string, LogLevel> = { warning: 'warn', err: 'error', verbo
 
 let threshold: LogLevel = DEFAULT_LEVEL
 let baseComponent = 'ipp'
+
+const DEFAULT_HEARTBEAT_MINUTES = 60
+/** Longest delay `setTimeout` supports; anything larger fires almost immediately. */
+const MAX_HEARTBEAT_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
+let heartbeatMinutes = DEFAULT_HEARTBEAT_MINUTES
+let heartbeatTimer: NodeJS.Timeout | undefined
+/** Off until a server calls `startHeartbeat()`, so the CLI and tests get no timer. */
+let heartbeatStarted = false
 
 /**
  * Parse a `LOG_LEVEL` value. Returns undefined for an unknown value so the
@@ -45,6 +55,17 @@ export function configureLogging (env: NodeJS.ProcessEnv = process.env, componen
   if (component) baseComponent = component
   const parsed = parseLogLevel(env.LOG_LEVEL)
   threshold = parsed ?? DEFAULT_LEVEL
+
+  const rawHeartbeat = (env.LOG_HEARTBEAT_MINUTES ?? '').trim()
+  const minutes = rawHeartbeat ? Number(rawHeartbeat) : DEFAULT_HEARTBEAT_MINUTES
+  const validHeartbeat = Number.isInteger(minutes) && minutes >= 0 && minutes <= MAX_HEARTBEAT_MINUTES
+  heartbeatMinutes = validHeartbeat ? minutes : DEFAULT_HEARTBEAT_MINUTES
+  // Apply the new interval now (no-op until the heartbeat is started)
+  armHeartbeat()
+  if (!validHeartbeat) {
+    write('warn', baseComponent, 'LOG_HEARTBEAT_MINUTES=' + JSON.stringify(rawHeartbeat) +
+      ' is not a whole number of minutes. Using ' + DEFAULT_HEARTBEAT_MINUTES + '.')
+  }
   if (!parsed) {
     write('warn', baseComponent, 'LOG_LEVEL=' + JSON.stringify(env.LOG_LEVEL) + ' is not one of ' +
       LOG_LEVELS.join(', ') + '. Using ' + DEFAULT_LEVEL + '.')
@@ -96,6 +117,32 @@ function write (level: LogLevel, component: string, message: string, err?: unkno
   if (level === 'error') console.error(line)
   else if (level === 'warn') console.warn(line)
   else console.log(line)
+  armHeartbeat()
+}
+
+/** Begin watching for quiet periods; `listen()` calls this once the server is up. */
+export function startHeartbeat (): void {
+  heartbeatStarted = true
+  armHeartbeat()
+}
+
+export function stopHeartbeat (): void {
+  heartbeatStarted = false
+  clearTimeout(heartbeatTimer)
+}
+
+/**
+ * Restart the quiet-period countdown; called after every written line. The
+ * heartbeat is itself a written line, so it repeats while the app stays idle.
+ * The timer is unref'd so it never holds the process (or the CLI) open.
+ */
+function armHeartbeat (): void {
+  clearTimeout(heartbeatTimer)
+  if (!heartbeatStarted || !heartbeatMinutes) return
+  heartbeatTimer = setTimeout(() => {
+    write('info', baseComponent, 'Still active, nothing logged for ' + heartbeatMinutes + ' min')
+  }, heartbeatMinutes * 60_000)
+  heartbeatTimer.unref()
 }
 
 type LevelFn = (message: string, err?: unknown) => void

@@ -17,6 +17,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `PUBLIC_BASE_URL` | Both | Public URL of IPP, no trailing slash. Used for og:image link previews; the upload service links back with it. |
 | `IPP_PORT` | Both | Port to listen on inside the container. Default 3000. |
 | `LOG_LEVEL` | Both | error \| warn \| info \| debug \| trace. Default info. debug adds a per-request access log and the full effective config. |
+| `LOG_HEARTBEAT_MINUTES` | Both | Log a "Still active" line after this many minutes with no log output. Default 60, 0 turns it off. Info level, so hidden at LOG_LEVEL=warn or error. |
 | `TZ` | Both | Time zone for log timestamps, e.g. America/New_York. Default UTC. |
 | `IMMICH_API_KEY` | Upload | Only for the tag-uploads CLI. |
 
