@@ -38,7 +38,13 @@ FROM node:lts-alpine AS runner
 # tzdata so TZ=America/New_York etc. gives local log timestamps. No curl:
 # the healthcheck is `node dist/healthcheck.js`, so the image ships no
 # general-purpose HTTP client.
-RUN apk --no-cache add tini tzdata
+# apk upgrade pulls the fixed busybox (CVE-2026-124747) ahead of the base
+# image's rebuild. npm, corepack and yarn are removed: nothing runs them at
+# runtime, and npm's bundled node-tar carried 22 HIGH findings.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tini tzdata \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* /root/.npm \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # At /app, as IPP. All configuration is environment variables (CONFIGURATION.md).
 WORKDIR /app
