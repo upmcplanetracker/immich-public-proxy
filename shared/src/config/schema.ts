@@ -357,6 +357,7 @@ export const RUNTIME_ENV = [
   { env: 'IMMICH_URL', app: 'both', description: 'Required. Immich as reached from inside the container, e.g. http://immich_server:2283.' },
   { env: 'PUBLIC_BASE_URL', app: 'both', description: 'Public URL of IPP, no trailing slash. Used for og:image link previews; the upload service links back with it.' },
   { env: 'IPP_PORT', app: 'both', description: 'Port to listen on inside the container. Default 3000.' },
+  { env: 'IPP_METRICS_PORT', app: 'both', description: 'Serve Prometheus metrics at /metrics on this extra port. Unset = off. Publish it only on your LAN or Podman network, never through the reverse proxy.' },
   { env: 'IPP_SESSION_SECRET', app: 'both', description: 'Optional random text, 32 characters or more (openssl rand -hex 32). Set it and unlocked password-protected shares stay unlocked across a restart; unset, visitors enter the password again.' },
   { env: 'LOG_LEVEL', app: 'both', description: 'error | warn | info | debug | trace. Default info. debug adds a per-request access log and the full effective config.' },
   { env: 'LOG_HEARTBEAT_MINUTES', app: 'both', description: 'Log a "Still active" line after this many minutes with no log output. Default 60, 0 turns it off. Info level, so hidden at LOG_LEVEL=warn or error.' },

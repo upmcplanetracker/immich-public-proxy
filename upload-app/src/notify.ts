@@ -1,4 +1,4 @@
-import { AlbumType, describeError, log as rootLog, SharedLink, title } from '@ipp/core'
+import { AlbumType, countMetric, describeError, log as rootLog, SharedLink, title } from '@ipp/core'
 import { formatSize } from './shared/upload'
 import { notifyConfig } from './config'
 
@@ -90,6 +90,7 @@ export async function sendNotification (notification: UploadNotification): Promi
       problem = ' answered ' + res.status
       if (res.status >= 300 && res.status < 400) problem += ', a redirect; set IPP_UPLOAD_NOTIFY_URL to the address it points at'
       if (res.status < 500 && res.status !== 408 && res.status !== 429) {
+        countMetric('ipp_upload_notifications_lost_total')
         log.warn(target + problem)
         return
       }
@@ -97,6 +98,7 @@ export async function sendNotification (notification: UploadNotification): Promi
       problem = ' failed: ' + describeError(e)
     }
     if (attempt >= RETRY_DELAYS_MS.length) {
+      countMetric('ipp_upload_notifications_lost_total')
       log.warn(target + problem + '. Giving up on ' + notification.data.file.name)
       return
     }

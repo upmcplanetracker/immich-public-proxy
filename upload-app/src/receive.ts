@@ -1,6 +1,6 @@
 import { pipeline, Readable } from 'stream'
 import { Response } from 'express-serve-static-core'
-import { finishBeforeExit, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
+import { countMetric, finishBeforeExit, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
 import { askName, byteBudget, fieldSeparator, filenamePrefix, maxFileSize, rateLimit } from './config'
 import { uploaderSlug, uploadFilename } from './filename'
 import { ForwardResult, forwardUpload, IncomingUpload } from './forward'
@@ -177,6 +177,8 @@ const UNAVAILABLE_RETRY_SECONDS = 5
 export function finishUpload (res: Response, admitted: Admitted, result: ForwardResult): void {
   if (!result.ok) {
     admitted.release()
+    countMetric('ipp_uploads_total', result.status === 499 ? 'cancelled' : 'failed')
+    if (result.status === 503) countMetric('ipp_immich_unavailable_total')
     // The visitor hung up; there is nobody left to answer
     if (result.status === 499) return
     if (result.status === 503) res.set('Retry-After', String(UNAVAILABLE_RETRY_SECONDS))
@@ -186,6 +188,8 @@ export function finishUpload (res: Response, admitted: Admitted, result: Forward
 
   const { link, filename, mimeType, uploader } = admitted
   log.info('Stored upload ' + filename + ' (' + (result.bytes / 1048576).toFixed(1) + ' MB) for share ' + (link.slug ? maskKey(link.slug) : link.id) + ' (Immich ' + result.status + ')')
+  countMetric('ipp_uploads_total', result.status)
+  countMetric('ipp_upload_bytes_total', '', result.bytes)
   res.json({ status: result.status })
 
   // After the reply, so a slow webhook never holds up the visitor

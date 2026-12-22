@@ -2,7 +2,7 @@ import { pipeline, PassThrough, Readable } from 'stream'
 import { finished as streamEnd } from 'stream/promises'
 import crypto from 'crypto'
 import { Response } from 'express-serve-static-core'
-import { describeError, finishBeforeExit, KeyType, log as rootLog, RouteRequest, SharedLink } from '@ipp/core'
+import { countMetric, describeError, finishBeforeExit, KeyType, log as rootLog, RouteRequest, SharedLink } from '@ipp/core'
 import { ForwardResult, forwardUpload } from './forward'
 import { Admit, Admitted, BODY_IDLE_MS, BODY_MIN_BYTES_PER_INTERVAL, declaredLength, finishUpload, incomingUpload, refuse } from './receive'
 import { createIdleTimeoutStream, IdleTimeoutError } from './idleTimeoutStream'
@@ -99,6 +99,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
     upload.controller.abort()
     upload.body.destroy()
     upload.admitted.release()
+    countMetric('ipp_uploads_total', 'cancelled')
   }
 
   /** Expire an upload that has gone quiet, or a finished one whose answer has had time to be fetched. */

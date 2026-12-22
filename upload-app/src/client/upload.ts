@@ -85,7 +85,39 @@ function updateSummary () {
   uploaded.textContent = String(stats.uploaded)
   errors.textContent = String(stats.errors)
   duplicates.textContent = String(stats.duplicates)
+  keepAwake()
 }
+
+let wakeLock: WakeLockSentinel | undefined
+let askingForWakeLock = false
+
+/**
+ * Keep the screen on while files are being sent, and let it sleep after. A
+ * phone that locks suspends the page, and the batch stops with it. Best
+ * effort: an old browser, plain HTTP or a low battery can refuse.
+ */
+async function keepAwake () {
+  if (stats.remaining === 0) {
+    wakeLock?.release().catch(() => {})
+    wakeLock = undefined
+    return
+  }
+  if (wakeLock || askingForWakeLock || !navigator.wakeLock || document.visibilityState !== 'visible') return
+  askingForWakeLock = true
+  try {
+    const lock = await navigator.wakeLock.request('screen')
+    wakeLock = lock
+    // The browser takes it back whenever the page is hidden
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = undefined })
+  } catch {
+    // Refused; the upload goes on
+  } finally {
+    askingForWakeLock = false
+  }
+  // The last file may have finished while the browser was deciding
+  if (stats.remaining === 0) keepAwake()
+}
+document.addEventListener('visibilitychange', keepAwake)
 
 function setState (row: UploadRow, state: RowState) {
   row.li.dataset.state = state

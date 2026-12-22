@@ -9,8 +9,13 @@ const TIMEOUT_MS = 4000
 
 /** The port the app listens on: `IPP_PORT`, or 3000 when it is unset or not a port number. */
 export function listenPort (raw = process.env.IPP_PORT): number {
+  return portNumber(raw) ?? 3000
+}
+
+/** `raw` as a port number, or undefined when it is unset or not one. */
+export function portNumber (raw: string | undefined): number | undefined {
   const port = Number(raw)
-  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3000
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined
 }
 
 /**

@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express-serve-static-core'
 import { getConfigOption } from './config/access'
 import { addNoStoreHeaders } from './http'
 import { ImmichUnavailableError } from './immich/client'
+import { countMetric } from './metrics'
 import { log } from './utils/log'
 import { maskPath } from './utils/mask'
 
@@ -93,6 +94,7 @@ export function errorHandler (err: unknown, req: Request, res: Response, _next: 
     return
   }
   if (unavailable) {
+    countMetric('ipp_immich_unavailable_total')
     res.set('Retry-After', String(UNAVAILABLE_RETRY_SECONDS))
     respondToInvalidRequest(res, 503, 'Immich unavailable for ' + maskPath(req.path))
     return

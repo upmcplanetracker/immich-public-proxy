@@ -3,8 +3,9 @@ import type { Express, NextFunction, Request, Response } from 'express-serve-sta
 import { ConfigError, loadConfig, logEffectiveConfig } from './config/loader'
 import { getConfigOption, getNumericConfigOption } from './config/access'
 import { sessionSecretProblem } from './encrypt'
-import { listenPort } from './healthcheck'
+import { listenPort, portNumber } from './healthcheck'
 import { apiUrl, enforceMinimumImmichVersion, immichUrlProblem } from './immich/client'
+import { startMetrics } from './metrics'
 import { backgroundWork } from './utils/background'
 import { describeError, getLogLevel, isLevelEnabled, log, startHeartbeat } from './utils/log'
 import { maskPath } from './utils/mask'
@@ -13,6 +14,9 @@ import { maskPath } from './utils/mask'
   Process lifecycle shared by IPP and the upload service: config + logging
   bootstrap, the debug access log, listen, and crash/shutdown handling.
 */
+
+/** What `bootstrap` started, for the metrics. */
+let running = { component: 'ipp', version: 'dev' }
 
 /**
  * Load config from the environment and configure logging. On a config error
@@ -36,6 +40,7 @@ export function bootstrap (component: 'ipp' | 'upload', version: string): void {
   else log.info('Immich API at ' + apiUrl().replace(/\/api$/, ''))
   for (const problem of runtimeEnvProblems()) log.warn(problem)
   logEffectiveConfig(component)
+  running = { component, version }
 }
 
 /** Mistakes in the variables the app reads directly, which the option schema does not check. */
@@ -43,6 +48,8 @@ export function runtimeEnvProblems (env: NodeJS.ProcessEnv = process.env): strin
   const problems: string[] = []
   const port = (env.IPP_PORT || '').trim()
   if (port && listenPort(port) !== Number(port)) problems.push('IPP_PORT=' + JSON.stringify(port) + ' is not a port number. Using 3000.')
+  const metricsPort = (env.IPP_METRICS_PORT || '').trim()
+  if (metricsPort && !portNumber(metricsPort)) problems.push('IPP_METRICS_PORT=' + JSON.stringify(metricsPort) + ' is not a port number. Metrics are off.')
   if (env.TZ) {
     try {
       Intl.DateTimeFormat('en', { timeZone: env.TZ.replace(/^:/, '') })
@@ -141,6 +148,7 @@ export function listen (app: Express, label: string): Server {
     }
     log.info(label + ' listening on port ' + port)
     startHeartbeat()
+    startMetrics(running.component, running.version)
     enforceMinimumImmichVersion().catch(e => log.error('Immich version check failed', e))
   })
 

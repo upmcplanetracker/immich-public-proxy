@@ -3,6 +3,7 @@ import { NextFunction, Request, Response } from 'express-serve-static-core'
 import { decrypt, encrypt, sessionKey } from './encrypt'
 import { isKey } from './immich/client'
 import { fetchSharedLink, slugLinksDisabled } from './immich/share'
+import { countMetric } from './metrics'
 import { KeyType } from './types'
 import { log } from './utils/log'
 import { getConfigOption, getNumericConfigOption } from './config/access'
@@ -174,11 +175,14 @@ function recordFailure (req: Request, key: string) {
   const from = req.ip || 'unknown'
   const shareLog = log.child('share')
   shareLog.warn('Invalid password for share ' + maskKey(key) + ' from ' + from)
+  countMetric('ipp_wrong_passwords_total')
   const minutes = getNumericConfigOption('ipp.passwordLockoutMinutes', 15)
   if (visitorFailures.fail(visitorKey(req, key))) {
+    countMetric('ipp_lockouts_total', 'password_visitor')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from ' + addressBucket(req.ip) + '; unlocking refused for ' + minutes + ' min')
   }
   if (shareFailures.fail(key)) {
+    countMetric('ipp_lockouts_total', 'password_share')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from all visitors; unlocking refused for everyone for ' + minutes + ' min')
   }
 }
@@ -229,6 +233,7 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     result = await fetchSharedLink(key, keyType, password)
   } catch (e) {
     log.child('share').error('Could not check a password for share ' + maskKey(key) + ' with Immich', e)
+    countMetric('ipp_immich_unavailable_total')
     res.status(503).send()
     return
   }

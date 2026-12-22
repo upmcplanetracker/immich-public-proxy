@@ -41,16 +41,17 @@ Built by `.github/workflows/ci.yaml`: one build per image, linux/amd64, pushed t
   `edge` and `sha-<short>`, for testing. `latest` and the version tags are left alone.
 
 **Versions.** This fork has its own version line, starting at 1.0.0. It was forked from upstream 4.2.0, and the two
-are unrelated. The running app reports the release (`1.0.3`), or `<version>-<sha>` for a manual build, in its
+are unrelated. The version is the git tag: the running app reports the release (`1.2.0`), or `<latest release>-<sha>` for a manual build, in its
 startup log. Static files are cache-busted with that version, so every build gets fresh CSS and JS.
 
 To release:
 
 ```sh
-npm run bump -- 1.0.4        # sets all three package.json files + lockfile
-git commit -am "Release 1.0.4" && git push
-git tag v1.0.4 && git push origin v1.0.4
+git switch main && git pull
+git tag v1.2.0 && git push origin v1.2.0
 ```
+
+`package.json` only names the version in local development. To update it, run `npm run bump -- 1.2.0` in a PR.
 
 **Dependabot** (`.github/dependabot.yml`) opens weekly PRs on Mondays for npm, the Docker base image and GitHub
 Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. Merging doesn't publish;
@@ -143,6 +144,25 @@ Nothing is stored on disk. What a restart, or Immich being away, does:
 | Rate limits and lockouts | Start from zero | Unaffected |
 
 Sending a file twice is safe: Immich recognises it by checksum and keeps one copy.
+
+## Metrics
+
+Set `IPP_METRICS_PORT=9090` and the container also serves Prometheus metrics at `http://<container>:9090/metrics`. The
+metrics have their own port so that the public one can't expose them. Publish it on a LAN address
+(`PublishPort=192.168.1.10:9090:9090`), or let Prometheus reach it over the Podman network and publish nothing. Give
+each container a different host port.
+
+| Metric | Counts |
+|---|---|
+| `ipp_uploads_total{result}` | Uploads by outcome: `created`, `duplicate`, `failed`, `cancelled` |
+| `ipp_upload_bytes_total` | Bytes Immich confirmed |
+| `ipp_upload_notifications_lost_total` | Webhooks given up on |
+| `ipp_immich_unavailable_total` | Requests refused because Immich gave no usable answer |
+| `ipp_immich_up` | 1 or 0: whether Immich answered last time |
+| `ipp_wrong_passwords_total`, `ipp_lockouts_total{limit}` | Wrong passwords, and limits reached |
+
+Labels never carry a share, visitor or file name. Uploads refused before reaching Immich, such as a file over the size
+limit, aren't counted.
 
 ## How sharing works
 

@@ -42,6 +42,11 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  */
 let immichReachable: boolean | undefined
 
+/** Whether Immich answered the last time it was asked, or undefined before the first time. */
+export function isImmichReachable (): boolean | undefined {
+  return immichReachable
+}
+
 /** Node's fetch hides the real reason (ECONNREFUSED, ENOTFOUND...) in `cause`. */
 function errorCode (e: unknown): string | undefined {
   const cause = (e as { cause?: { code?: unknown } } | undefined)?.cause
