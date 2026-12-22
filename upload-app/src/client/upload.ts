@@ -9,7 +9,9 @@
 
 import { createLimiter } from '../shared/limiter.js'
 import { fileType, formatSize, isUploadableName, isUploadableType } from '../shared/upload.js'
-import type { ChunkedOffsetResponse, ChunkedStartResponse, UploadErrorResponse, UploadPageConfig, UploadResponse } from '../shared/upload.js'
+import { readReply } from '../shared/reply.js'
+import type { Expected, ReplyBody, Verdict } from '../shared/reply.js'
+import type { UploadPageConfig } from '../shared/upload.js'
 import {
   ICON_ALERT_CIRCLE,
   ICON_CHECK_CIRCLE,
@@ -22,10 +24,19 @@ import {
 
 // Two at a time: enough to keep a phone's uplink busy without stalling every file behind one big video
 const CONCURRENT_UPLOADS = 2
-const ATTEMPTS = 3
+// With the doubling pauses this rides out about 30 s, long enough for a container restart
+const ATTEMPTS = 5
 const RETRY_BASE_MS = 2000
 // A Retry-After longer than this is shown as a failure rather than waited out
 const MAX_RETRY_WAIT_MS = 60_000
+// Times a chunked upload starts over when the server has lost it, before the visitor is asked
+const RESTARTS = 2
+// Chunk replies in a row that move the upload no further before it is given up
+const MAX_STALLED_CHUNKS = 5
+// A request with no upload progress for this long has lost its connection; the server drops one after 60 s
+const STALL_MS = 2 * 60_000
+// After the last byte, how long the answer may take: a buffering CDN still has to pass the body on
+const ANSWER_MS = 15 * 60_000
 const TRY_LATER = 'Could not be sent. Try again later.'
 
 const config = JSON.parse(document.getElementById('upload-init')?.textContent || '{}') as UploadPageConfig
@@ -187,45 +198,7 @@ function addRow (file: File, type: string): UploadRow {
   return row
 }
 
-type Attempt =
-  | { outcome: 'ok', xhr: XMLHttpRequest }
-  | { outcome: 'failed', status: number, message: string, retryable: boolean }
-  | { outcome: 'retry', waitMs: number }
-  | { outcome: 'cancelled' }
-
-/**
- * The JSON body of a reply, or undefined when it is not a JSON object. A proxy
- * in front of the service, or `customInvalidResponse`, can answer with anything.
- */
-function parseReply<T> (xhr: XMLHttpRequest): Partial<T> | undefined {
-  try {
-    const reply: unknown = JSON.parse(xhr.responseText)
-    return reply && typeof reply === 'object' ? reply as Partial<T> : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** The visitor-facing reason for a refused upload. */
-function failureMessage (xhr: XMLHttpRequest): string {
-  const reply = parseReply<UploadErrorResponse>(xhr)
-  if (reply?.error) return reply.error
-  // Not our JSON, so a proxy in front of the upload service answered
-  if (xhr.status === 413) return 'Too large for this server'
-  if (xhr.status === 404) return 'This share no longer accepts photos. Reload the page.'
-  return 'Could not be sent'
-}
-
-/**
- * A refused upload, with whether another try could succeed: the service or
- * Immich is down, or a limit that lifts with time (the budget sends
- * `Retry-After`). A refused file or a closed share fails the same way every
- * time, so those rows get Dismiss rather than Retry.
- */
-function failure (xhr: XMLHttpRequest): Attempt {
-  const retryable = xhr.status >= 500 || xhr.getResponseHeader('Retry-After') !== null
-  return { outcome: 'failed', status: xhr.status, message: failureMessage(xhr), retryable }
-}
+type Attempt = Verdict | { outcome: 'cancelled' }
 
 /** A progress callback for a row, with the speed measured from this call. */
 function trackProgress (row: UploadRow): (loaded: number) => void {
@@ -240,35 +213,42 @@ function trackProgress (row: UploadRow): (loaded: number) => void {
   }
 }
 
-/** One request for a row. XHR rather than fetch, because only XHR reports upload progress. */
-function request (row: UploadRow, method: string, url: string, body: Blob | null, attemptNumber: number, onProgress?: (loaded: number) => void): Promise<Attempt> {
+/**
+ * One request for a row. XHR rather than fetch, because only XHR reports
+ * upload progress. A connection that dies without a word, as when a phone
+ * changes network, raises no event in some browsers, so silence ends it here.
+ */
+function request (row: UploadRow, method: string, url: string, body: Blob | null, expected: Expected, onProgress?: (loaded: number) => void): Promise<Attempt> {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest()
     row.xhr = xhr
+    let silence: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
+    const expectWithin = (ms: number) => {
+      clearTimeout(silence)
+      silence = setTimeout(() => {
+        timedOut = true
+        xhr.abort()
+      }, ms)
+    }
+    const done = (attempt: Attempt) => {
+      clearTimeout(silence)
+      resolve(attempt)
+    }
+
     xhr.open(method, url)
     // A chunk is part of the file; the type is declared once, for the whole file
     xhr.setRequestHeader('Content-Type', method === 'PUT' ? 'application/octet-stream' : row.type)
-    if (onProgress) {
-      xhr.upload.addEventListener('progress', e => {
-        if (e.lengthComputable) onProgress(e.loaded)
-      })
-    }
-
-    const backoff = { outcome: 'retry', waitMs: RETRY_BASE_MS * 2 ** (attemptNumber - 1) } as const
-    xhr.addEventListener('load', () => {
-      // A 409 to a chunk carries the offset to carry on from
-      if ((xhr.status >= 200 && xhr.status < 300) || xhr.status === 409) {
-        resolve({ outcome: 'ok', xhr })
-      } else if (xhr.status === 429) {
-        const seconds = Number(xhr.getResponseHeader('Retry-After'))
-        resolve(Number.isFinite(seconds) && seconds > 0 ? { outcome: 'retry', waitMs: seconds * 1000 } : backoff)
-      } else {
-        resolve(failure(xhr))
-      }
+    xhr.upload.addEventListener('progress', e => {
+      expectWithin(STALL_MS)
+      if (e.lengthComputable) onProgress?.(e.loaded)
     })
+    xhr.upload.addEventListener('load', () => expectWithin(ANSWER_MS))
+    xhr.addEventListener('load', () => done(readReply(xhr.status, xhr.getResponseHeader('Retry-After'), xhr.responseText, expected)))
     // A refusal that closes the connection mid-body often arrives as a network error
-    xhr.addEventListener('error', () => resolve(backoff))
-    xhr.addEventListener('abort', () => resolve({ outcome: 'cancelled' }))
+    xhr.addEventListener('error', () => done({ outcome: 'retry' }))
+    xhr.addEventListener('abort', () => done({ outcome: timedOut && !row.cancelled ? 'retry' : 'cancelled' }))
+    expectWithin(STALL_MS)
     xhr.send(body)
   })
 }
@@ -285,32 +265,37 @@ function waitToRetry (row: UploadRow, ms: number): Promise<void> {
 }
 
 /**
- * Make one request, retrying a rate limit or a network error. Resolves with
- * the answer, or undefined once the row is cancelled or its failure recorded.
+ * Make one request, retrying a rate limit, a network error or a restart.
+ * Resolves with the server's reply, `gone` when it has lost the upload, or
+ * undefined once the row is cancelled or its failure recorded.
  */
-async function withRetries (row: UploadRow, send: (attemptNumber: number) => Promise<Attempt>): Promise<XMLHttpRequest | undefined> {
+async function withRetries (row: UploadRow, send: () => Promise<Attempt>): Promise<ReplyBody | 'gone' | undefined> {
   for (let attemptNumber = 1; !row.cancelled; attemptNumber++) {
     setState(row, 'started')
-    const result = await send(attemptNumber)
+    const result = await send()
     if (result.outcome === 'cancelled') return
-    if (result.outcome === 'ok') return result.xhr
+    if (result.outcome === 'ok') return result.reply
+    if (result.outcome === 'gone') return 'gone'
     if (result.outcome === 'failed') {
       finish(row, 'error', result.message, result.retryable)
       return
     }
-    if (attemptNumber >= ATTEMPTS || result.waitMs > MAX_RETRY_WAIT_MS) {
+    const waitMs = result.waitMs ?? RETRY_BASE_MS * 2 ** (attemptNumber - 1)
+    if (attemptNumber >= ATTEMPTS || waitMs > MAX_RETRY_WAIT_MS) {
       finish(row, 'error', TRY_LATER, true)
       return
     }
     setState(row, 'pending')
     showProgress(row, 'Waiting to retry', 0)
-    await waitToRetry(row, result.waitMs)
+    await waitToRetry(row, waitMs)
   }
 }
 
 /** The file's name and timestamps, as the query string of the request that sends it. */
 function fileQuery (row: UploadRow): URLSearchParams {
-  const timestamp = new Date(row.file.lastModified || Date.now()).toISOString()
+  const modified = new Date(row.file.lastModified || Date.now())
+  // Some file providers report nonsense, which toISOString throws on
+  const timestamp = (isNaN(modified.getTime()) ? new Date() : modified).toISOString()
   const query = new URLSearchParams({ filename: row.file.name, fileCreatedAt: timestamp, fileModifiedAt: timestamp })
   // Read when the file is sent, so a name typed after choosing the files still counts
   const uploader = nameEl?.value.trim()
@@ -319,66 +304,77 @@ function fileQuery (row: UploadRow): URLSearchParams {
 }
 
 /** Record the server's answer to a file's last request. */
-function finishSent (row: UploadRow, xhr: XMLHttpRequest) {
-  const reply = parseReply<UploadResponse>(xhr)
-  finish(row, reply?.status === 'duplicate' ? 'duplicate' : 'done')
+function finishSent (row: UploadRow, reply: ReplyBody) {
+  finish(row, reply.status === 'duplicate' ? 'duplicate' : 'done')
 }
 
 /** Send one file and record the result on its row. */
 async function sendFile (row: UploadRow) {
   if (config.chunkSize > 0 && row.file.size > config.chunkSize) {
-    await sendInChunks(row)
+    for (let restarts = 0; await sendInChunks(row) === 'gone'; restarts++) {
+      if (restarts < RESTARTS) continue
+      finish(row, 'error', 'Upload was interrupted. Try again.', true)
+      return
+    }
     return
   }
-  const xhr = await withRetries(row, attemptNumber => {
+  const reply = await withRetries(row, () => {
     showProgress(row, '0%', 0)
-    return request(row, 'POST', config.uploadUrl + '?' + fileQuery(row).toString(), row.file, attemptNumber, trackProgress(row))
+    return request(row, 'POST', config.uploadUrl + '?' + fileQuery(row).toString(), row.file, 'stored', trackProgress(row))
   })
-  if (xhr) finishSent(row, xhr)
+  if (reply && reply !== 'gone') finishSent(row, reply)
 }
 
-/** Send a file larger than `chunkSize` in chunks, for a reverse proxy that caps each request. */
-async function sendInChunks (row: UploadRow) {
+/** A random name for one upload, the same on every try of its first request. */
+function uploadToken (): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Send a file larger than `chunkSize` in chunks, for a reverse proxy that caps
+ * each request. Resolves with `gone` when the server has lost the upload: it
+ * restarted, or the upload sat idle too long. The file then has to be sent
+ * from the start, as Immich cannot resume one.
+ */
+async function sendInChunks (row: UploadRow): Promise<'gone' | undefined> {
   const query = fileQuery(row)
   query.set('size', String(row.file.size))
+  // A start whose reply was lost then gets the same upload, not a second one holding the share's budget
+  query.set('token', uploadToken())
   showProgress(row, '0%', 0)
-  const started = await withRetries(row, attemptNumber => request(row, 'POST', config.uploadUrl + '/start?' + query.toString(), null, attemptNumber))
-  if (!started) return
-  const { id, chunkSize } = parseReply<ChunkedStartResponse>(started) ?? {}
-  if (typeof id !== 'string' || typeof chunkSize !== 'number' || !(chunkSize > 0)) {
-    finish(row, 'error', TRY_LATER, true)
-    return
-  }
+  const started = await withRetries(row, () => request(row, 'POST', config.uploadUrl + '/start?' + query.toString(), null, 'started'))
+  if (!started || started === 'gone' || !started.id || !started.chunkSize) return
+  const { id, chunkSize } = started
   const uploadUrl = config.uploadUrl + '/' + encodeURIComponent(id)
   const progress = trackProgress(row)
-  let finished = false
+  let open = true
   try {
+    let stalled = 0
     for (let offset = 0; ;) {
       const from = offset
       const chunk = row.file.slice(from, from + chunkSize)
-      const xhr = await withRetries(row, async attemptNumber => {
-        const reply = await request(row, 'PUT', uploadUrl + '?offset=' + from, chunk, attemptNumber, loaded => progress(from + loaded))
-        // The server no longer has the upload: it restarted, or the upload sat idle too long
-        if (reply.outcome === 'failed' && reply.status === 404) return { ...reply, message: 'Upload was interrupted. Try again.', retryable: true }
-        return reply
-      })
-      if (!xhr) return
-      const reply = parseReply<ChunkedOffsetResponse & UploadResponse>(xhr)
-      if (reply?.status) {
-        finished = true
-        finishSent(row, xhr)
+      const reply = await withRetries(row, () => request(row, 'PUT', uploadUrl + '?offset=' + from, chunk, 'chunk', loaded => progress(from + loaded)))
+      if (!reply) return
+      if (reply === 'gone') {
+        open = false
+        return 'gone'
+      }
+      if (reply.status) {
+        open = false
+        finishSent(row, reply)
         return
       }
-      if (typeof reply?.offset !== 'number') {
+      offset = reply.offset ?? from
+      stalled = offset > from ? 0 : stalled + 1
+      if (stalled >= MAX_STALLED_CHUNKS) {
         finish(row, 'error', TRY_LATER, true)
         return
       }
-      offset = reply.offset
       progress(offset)
     }
   } finally {
     // Frees the share's byte budget now rather than when the server gives up on the upload
-    if (!finished) fetch(uploadUrl, { method: 'DELETE' }).catch(() => {})
+    if (open) fetch(uploadUrl, { method: 'DELETE' }).catch(() => {})
   }
 }
 
@@ -396,7 +392,10 @@ function queue (row: UploadRow) {
   clearDetail(row)
   stats.remaining++
   updateSummary()
-  run(() => row.cancelled ? Promise.resolve() : sendFile(row)).finally(() => {
+  run(() => row.cancelled ? Promise.resolve() : sendFile(row)).catch(() => {
+    // Otherwise the row would say "pending" for good while the summary counts it as processed
+    if (!row.cancelled) finish(row, 'error', TRY_LATER, true)
+  }).finally(() => {
     stats.remaining--
     // A cancelled file leaves the batch altogether
     if (row.cancelled) stats.total--
@@ -482,3 +481,7 @@ input.addEventListener('change', () => {
   input.value = ''
 })
 setupDragAndDrop()
+// Closing the page drops every file not yet sent, and nothing would say so
+window.addEventListener('beforeunload', e => {
+  if (stats.remaining > 0) e.preventDefault()
+})

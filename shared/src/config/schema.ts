@@ -13,6 +13,9 @@
   config.json, so an install with no IPP_* variables behaves exactly as before.
 */
 
+import { validateHeaderName, validateHeaderValue } from 'http'
+import { isIP } from 'net'
+
 /** Result of parsing one env value: the typed value, or why it was rejected. */
 export type ParseResult = { ok: true, value: unknown } | { ok: false, error: string }
 
@@ -66,12 +69,13 @@ function parseBool (raw: string): ParseResult {
   return { ok: false, error: 'expected true or false' }
 }
 
-function numberParser ({ integer = false, min, oneOf }: { integer?: boolean, min?: number, oneOf?: number[] } = {}) {
+function numberParser ({ integer = false, min, max, oneOf }: { integer?: boolean, min?: number, max?: number, oneOf?: number[] } = {}) {
   return (raw: string): ParseResult => {
     const value = Number(raw)
     if (raw === '' || !Number.isFinite(value)) return { ok: false, error: 'expected a number' }
     if (integer && !Number.isInteger(value)) return { ok: false, error: 'expected a whole number' }
     if (min !== undefined && value < min) return { ok: false, error: 'expected ' + min + ' or more' }
+    if (max !== undefined && value > max) return { ok: false, error: 'expected ' + max + ' or less' }
     if (oneOf && !oneOf.includes(value)) return { ok: false, error: 'expected one of ' + oneOf.join(', ') }
     return { ok: true, value }
   }
@@ -95,6 +99,38 @@ function parseJsonObject (raw: string): ParseResult {
   return { ok: false, error: 'expected a JSON object, e.g. {"Key": "value"}.' + (stripped ? SPLIT_HINT : '') }
 }
 
+/**
+ * A JSON object of HTTP headers. A name or value Node refuses to send would
+ * otherwise throw on every response that carries it, so it is refused here.
+ */
+function parseHeaders (raw: string): ParseResult {
+  const parsed = parseJsonObject(raw)
+  if (!parsed.ok) return parsed
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(parsed.value as Record<string, unknown>)) {
+    if (!['string', 'number', 'boolean'].includes(typeof value)) return { ok: false, error: 'the value of "' + name + '" must be text' }
+    const problem = headerProblem(name, String(value))
+    if (problem) return { ok: false, error: problem }
+    headers[name] = String(value)
+  }
+  return { ok: true, value: headers }
+}
+
+/** Why Node would refuse to send this header, or undefined. Never quotes the value, which may be a token. */
+function headerProblem (name: string, value: string): string | undefined {
+  try {
+    validateHeaderName(name)
+  } catch {
+    return '"' + name + '" is not a header name'
+  }
+  try {
+    validateHeaderValue(name, value)
+  } catch {
+    return 'the value of "' + name + '" has a character a header cannot carry'
+  }
+  return undefined
+}
+
 /** `groupByDate` keeps upstream's mixed type: false | true (= month) | 'month' | 'day'. */
 function parseGroupByDate (raw: string): ParseResult {
   const value = raw.toLowerCase()
@@ -113,10 +149,11 @@ function parseInvalidResponse (raw: string): ParseResult {
   if (value === 'drop' || value === 'null') return { ok: true, value: null }
   if (/^\d{3}$/.test(raw)) {
     const code = Number(raw)
-    if (code >= 100 && code <= 599) return { ok: true, value: code }
+    // A 1xx is not a final answer: the visitor would wait forever for the rest
+    if (code >= 200 && code <= 599) return { ok: true, value: code }
   }
-  if (/^https?:\/\//i.test(raw)) return { ok: true, value: raw }
-  return { ok: false, error: 'expected false, an HTTP status code, drop, or an http(s) URL' }
+  if (/^https?:\/\//i.test(raw) && URL.canParse(raw)) return { ok: true, value: raw }
+  return { ok: false, error: 'expected false, an HTTP status code from 200 to 599, drop, or an http(s) URL' }
 }
 
 /**
@@ -132,19 +169,27 @@ function parseTrustProxy (raw: string): ParseResult {
   if (/,\s*$/.test(raw)) return { ok: false, error: 'ends with a comma.' + SPLIT_HINT }
   const parts = raw.split(',').map(p => p.trim()).filter(Boolean)
   const named = ['loopback', 'linklocal', 'uniquelocal']
-  const ipv4 = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/
-  const ipv6 = /^[0-9a-f:]+(\/\d{1,3})?$/i
-  const bad = parts.find(p => !named.includes(p.toLowerCase()) && !ipv4.test(p) && !(p.includes(':') && ipv6.test(p)))
+  const bad = parts.find(p => !named.includes(p.toLowerCase()) && !isAddressOrRange(p))
   if (!parts.length || bad) {
     return { ok: false, error: 'expected false, true, a hop count, or a list of loopback/linklocal/uniquelocal/IPs/CIDRs' + (bad ? ' (bad entry "' + bad + '")' : '') }
   }
   return { ok: true, value: parts.join(', ') }
 }
 
+/** An IP address, or one with a CIDR prefix in range. Express throws at startup on anything else. */
+function isAddressOrRange (text: string): boolean {
+  const [address, prefix, ...rest] = text.split('/')
+  const family = isIP(address)
+  if (!family || rest.length || address.includes('%')) return false
+  return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= (family === 4 ? 32 : 128))
+}
+
 /** Content-Security-Policy: any header value; `false`/`off` (or empty) disables it. */
 function parseCsp (raw: string): ParseResult {
   if (['false', 'off', 'no'].includes(raw.toLowerCase())) return { ok: true, value: '' }
   if (/[\r\n]/.test(raw)) return { ok: false, error: 'must be a single line' }
+  const problem = headerProblem('Content-Security-Policy', raw)
+  if (problem) return { ok: false, error: problem }
   // A fetch directive with no sources means "allow nothing": the page loads with
   // no CSS, scripts or images. Almost always a value cut at its first space.
   const empty = raw.split(';').map(d => d.trim()).filter(Boolean)
@@ -190,14 +235,17 @@ const bool = (path: string, def: boolean, description: string, app: OptionDef['a
   option(path, def, 'true | false', parseBool, { app, description })
 
 const num = (path: string, def: number, description: string, opts: Parameters<typeof numberParser>[0] = {}, app: OptionDef['app'] = 'ipp') =>
-  option(path, def, opts.oneOf ? opts.oneOf.join(' | ') : (opts.integer ? 'whole number' : 'number') + (opts.min !== undefined ? ' >= ' + opts.min : ''),
+  option(path, def, opts.oneOf ? opts.oneOf.join(' | ') : (opts.integer ? 'whole number' : 'number') + (opts.min !== undefined ? ' >= ' + opts.min : '') + (opts.max !== undefined ? ', <= ' + opts.max : ''),
     numberParser(opts), { app, description })
 
 const str = (path: string, def: string, description: string, oneOf?: string[], app: OptionDef['app'] = 'ipp') =>
   option(path, def, oneOf ? oneOf.join(' | ') : 'text', stringParser(oneOf), { app, description })
 
-const json = (path: string, def: Record<string, unknown>, description: string, app: OptionDef['app'] = 'ipp', secret = false) =>
-  option(path, def, 'JSON object', parseJsonObject, { app, description, secret })
+const json = (path: string, def: Record<string, unknown>, description: string, app: OptionDef['app'] = 'ipp') =>
+  option(path, def, 'JSON object', parseJsonObject, { app, description })
+
+const headers = (path: string, def: Record<string, string>, description: string, app: OptionDef['app'] = 'ipp', secret = false) =>
+  option(path, def, 'JSON object', parseHeaders, { app, description, secret })
 
 /** The per-field metadata reveal flags: all off by default, one boolean each. */
 const metadataFlag = (group: 'description' | 'exif' | 'location', flag: string, what: string, def = false) =>
@@ -218,7 +266,7 @@ export const OPTIONS: readonly OptionDef[] = [
     app: 'both',
     description: 'Response for invalid requests: false = 404, a status code, drop = close the connection, or a URL to redirect to.'
   }),
-  json('ipp.responseHeaders', { 'Cache-Control': 'public, max-age=86400' },
+  headers('ipp.responseHeaders', { 'Cache-Control': 'public, max-age=86400' },
     'Headers sent with photos, videos and static files.', 'both'),
 
   // --- Security & runtime ---
@@ -237,7 +285,7 @@ export const OPTIONS: readonly OptionDef[] = [
   num('ipp.maxConcurrentDownloads', 2, 'Zip downloads one visitor (IP, IPv6 /64) may run at once; more get HTTP 429. 0 = no limit.', { integer: true, min: 0 }),
   num('ipp.invalidShareLimit', 30, 'Unknown share links one visitor (IP, IPv6 /64) may try per minute before IPP stops asking Immich and answers HTTP 429. 0 = no limit.', { integer: true, min: 0 }, 'both'),
   str('ipp.cookieSecure', 'auto', 'Mark the session cookie Secure: auto = whenever the request arrived over HTTPS (X-Forwarded-Proto from a trusted proxy counts), false = never.', ['auto', 'false'], 'both'),
-  num('ipp.shutdownTimeout', 8, 'Seconds to let in-flight downloads/uploads finish on stop. Keep below Podman/Docker\'s stop timeout (10 s by default).', { min: 0 }, 'both'),
+  num('ipp.shutdownTimeout', 8, 'Seconds to let in-flight downloads/uploads finish on stop. Keep below Podman/Docker\'s stop timeout (10 s by default).', { min: 0, max: 3600 }, 'both'),
 
   // --- Metadata ---
   metadataFlag('description', 'caption', 'Show the asset description as a caption in the lightbox.'),
@@ -294,8 +342,8 @@ export const OPTIONS: readonly OptionDef[] = [
   bool('ipp.upload.askName', true, 'Show the optional "Your name" field; the name goes into the stored filename.', 'upload'),
   str('ipp.upload.fieldSeparator', ',', 'Single character that ends each visitor field in a stored filename.', undefined, 'upload'),
   { ...str('ipp.upload.notifyUrl', '', 'URL that receives a JSON POST per stored file. Empty = off.', undefined, 'upload'), secret: true },
-  json('ipp.upload.notifyHeaders', {}, 'Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}.', 'upload', true),
-  num('ipp.upload.notifyTimeout', 10000, 'Milliseconds to wait for the notification URL.', { min: 0 }, 'upload')
+  headers('ipp.upload.notifyHeaders', {}, 'Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}.', 'upload', true),
+  num('ipp.upload.notifyTimeout', 10000, 'Milliseconds to wait for the notification URL, on each of up to 3 attempts.', { integer: true, min: 1, max: 600_000 }, 'upload')
 ]
 
 /** Lookup by dotted path. */
@@ -309,6 +357,7 @@ export const RUNTIME_ENV = [
   { env: 'IMMICH_URL', app: 'both', description: 'Required. Immich as reached from inside the container, e.g. http://immich_server:2283.' },
   { env: 'PUBLIC_BASE_URL', app: 'both', description: 'Public URL of IPP, no trailing slash. Used for og:image link previews; the upload service links back with it.' },
   { env: 'IPP_PORT', app: 'both', description: 'Port to listen on inside the container. Default 3000.' },
+  { env: 'IPP_SESSION_SECRET', app: 'both', description: 'Optional random text, 32 characters or more (openssl rand -hex 32). Set it and unlocked password-protected shares stay unlocked across a restart; unset, visitors enter the password again.' },
   { env: 'LOG_LEVEL', app: 'both', description: 'error | warn | info | debug | trace. Default info. debug adds a per-request access log and the full effective config.' },
   { env: 'LOG_HEARTBEAT_MINUTES', app: 'both', description: 'Log a "Still active" line after this many minutes with no log output. Default 60, 0 turns it off. Info level, so hidden at LOG_LEVEL=warn or error.' },
   { env: 'TZ', app: 'both', description: 'Time zone for log timestamps, e.g. America/New_York. Default UTC.' },

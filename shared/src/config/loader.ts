@@ -72,7 +72,7 @@ export function loadConfig ({ env = process.env, overrides, component }: LoadCon
     } else if (trimmed !== '') {
       // An empty value for a non-text option means "unset" (common in compose
       // files with `FOO=`); anything else that doesn't parse is a mistake.
-      clog.warn(option.env + '=' + JSON.stringify(raw) + ' is invalid (' + parsed.error + '). Using default ' +
+      clog.warn(option.env + (option.secret ? '' : '=' + JSON.stringify(raw)) + ' is invalid (' + parsed.error + '). Using default ' +
         formatValue(option, option.default) + '.')
     }
   }

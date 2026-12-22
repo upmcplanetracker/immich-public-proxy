@@ -8,6 +8,26 @@ export interface RequestOptions {
   retries?: number
 }
 
+/**
+ * Immich could not be asked, or its answer cannot be used: no connection, a
+ * timeout, a 5xx, or a body that is not what the endpoint returns. It says
+ * nothing about the share, so it must never be read as "no such share" or
+ * "wrong password". `errorHandler` answers it with a 503.
+ */
+export class ImmichUnavailableError extends Error {
+  readonly cause?: unknown
+  constructor (message: string, cause?: unknown) {
+    super(message)
+    this.name = 'ImmichUnavailableError'
+    this.cause = cause
+  }
+}
+
+/** How long Immich may take to start answering a file request. Generous, for an original on a disk that has to spin up. */
+const HEADER_TIMEOUT_MS = 60_000
+/** How long an API call may take in total, body included. */
+const API_TIMEOUT_MS = 30_000
+
 /** Pauses before each retry of a failed request; the last value repeats. */
 const RETRY_DELAYS_MS = [300, 1000]
 /** Startup wait: first pause, doubling up to the cap, until Immich answers. */
@@ -125,8 +145,94 @@ export async function request (endpoint: string, init?: RequestInit, opts: Reque
   }
 }
 
+/** Statuses a proxy in front of Immich sends while Immich restarts. */
+const isGatewayError = (status: number) => status === 502 || status === 503 || status === 504
+
+/** Whether a status says Immich is in trouble or busy, rather than answering the question. */
+export function isImmichTrouble (status: number): boolean {
+  return status >= 500 || status === 408 || status === 429
+}
+
+/**
+ * `fetch` for Immich with a limit on the wait for response headers; the body
+ * may then take as long as it needs. A GET that fails to connect, or gets a
+ * gateway error, is retried as in `request`: nothing has reached the visitor
+ * yet, and after Immich restarts every pooled connection fails once.
+ *
+ * Rejects with `ImmichUnavailableError`, except when `init.signal` fired: that
+ * is the caller's own abort, and is passed on as it is.
+ */
+export async function fetchImmich (url: string, init: RequestInit = {}, timeoutMs = HEADER_TIMEOUT_MS): Promise<Response> {
+  const retries = (init.method || 'GET').toUpperCase() === 'GET' ? RETRY_DELAYS_MS.length : 0
+  for (let attempt = 0; ; attempt++) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('No response headers within ' + timeoutMs / 1000 + ' s')), timeoutMs)
+    const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal
+    try {
+      const res = await fetch(url, { ...init, signal })
+      if (attempt < retries && isGatewayError(res.status)) {
+        await res.body?.cancel().catch(() => {})
+      } else {
+        noteReachable(attempt + 1)
+        return res
+      }
+    } catch (e) {
+      if (init.signal?.aborted) throw e
+      if (attempt >= retries || controller.signal.aborted) {
+        noteUnreachable(e)
+        throw new ImmichUnavailableError('Could not reach Immich', e)
+      }
+      log.debug('Request to Immich failed, retrying', e)
+    } finally {
+      clearTimeout(timer)
+    }
+    await sleep(RETRY_DELAYS_MS[attempt])
+  }
+}
+
+/**
+ * One JSON call to Immich, with a limit on the whole exchange. `body` is
+ * undefined when the answer is not JSON; the caller decides what that means.
+ * Rejects with `ImmichUnavailableError` when there is no complete answer.
+ */
+export async function fetchImmichJson (url: string, init: RequestInit = {}): Promise<{ status: number, body: unknown, headers: Headers }> {
+  const signal = AbortSignal.timeout(API_TIMEOUT_MS)
+  try {
+    const res = await fetchImmich(url, { ...init, signal })
+    if (!(res.headers.get('Content-Type') || '').toLowerCase().includes('application/json')) {
+      await res.body?.cancel().catch(() => {})
+      return { status: res.status, body: undefined, headers: res.headers }
+    }
+    return { status: res.status, body: await res.json(), headers: res.headers }
+  } catch (e) {
+    if (e instanceof ImmichUnavailableError) throw e
+    throw new ImmichUnavailableError('Incomplete answer from Immich', e)
+  }
+}
+
 export function apiUrl () {
-  return (process.env.IMMICH_URL || '').replace(/\/*$/, '') + '/api'
+  return (process.env.IMMICH_URL || '').trim().replace(/\/*$/, '') + '/api'
+}
+
+/**
+ * What is wrong with `IMMICH_URL`, or undefined when it is usable. The value
+ * is never included, because it may carry credentials.
+ */
+export function immichUrlProblem (raw = process.env.IMMICH_URL): string | undefined {
+  const value = (raw || '').trim()
+  if (!value) return 'IMMICH_URL is not set'
+  if (/^["']|["']$/.test(value)) return 'IMMICH_URL has quotes around it; Podman and Docker env files are read literally, so remove them'
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return 'IMMICH_URL is not a URL; expected something like http://immich_server:2283'
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'IMMICH_URL must start with http:// or https://'
+  if (url.username || url.password) return 'IMMICH_URL contains a user name or password, which requests cannot carry'
+  if (url.search || url.hash) return 'IMMICH_URL must not have a query string or fragment'
+  if (/\/api\/*$/.test(url.pathname)) return 'IMMICH_URL ends in /api, which is added automatically; remove it'
+  return undefined
 }
 
 /**

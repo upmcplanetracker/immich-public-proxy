@@ -1,4 +1,4 @@
-import { TtlLruCache } from '@ipp/core'
+import { monotonicNow, TtlLruCache } from '@ipp/core'
 
 export type Admission =
   | { ok: true, release: () => void }
@@ -29,7 +29,7 @@ export function createWindowBudget (opts: { limit: number, windowMs: number, max
 
   return function admit (key: string, amount = 1): Admission {
     if (opts.limit <= 0) return unlimited
-    const now = Date.now()
+    const now = monotonicNow()
     let window = windows.get(key)
     if (!window || window.resetAt <= now) {
       window = { used: 0, resetAt: now + opts.windowMs }
@@ -45,7 +45,7 @@ export function createWindowBudget (opts: { limit: number, windowMs: number, max
       ok: true,
       release: () => {
         // A release after its window closed has nothing left to give back
-        if (released || admitted.resetAt <= Date.now()) return
+        if (released || admitted.resetAt <= monotonicNow()) return
         released = true
         admitted.used -= amount
       }

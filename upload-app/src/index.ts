@@ -40,7 +40,7 @@ import {
 import { askName, chunkSize, galleryUrl, maxFileSize, uploadNotice } from './config'
 import { createChunkedReceiver, createChunkedUploads } from './chunked'
 import { uploadAllowed } from './gate'
-import { createUploadAdmission, createUploadReceiver } from './receive'
+import { createUploadAdmission, createUploadReceiver, refuse } from './receive'
 import { getShare } from './share'
 import { ASSET_VERSION } from './version'
 import { UploadPage } from './view/upload'
@@ -145,6 +145,8 @@ function forUpload (handler: (req: RouteRequest, res: Response, link: SharedLink
     const resolved = await resolveShare(req)
     if (!resolved.ok) {
       if (resolved.retryAfter) refuseShareLookup(res, resolved.retryAfter)
+      // The unlock expired, or a restart ended it, while the page was open
+      else if (resolved.passwordRequired) refuse(res, 401, 'This share is locked again. Reload the page and enter the password.')
       else respondToInvalidRequest(res, 404, resolved.reason)
       return
     }
@@ -203,8 +205,8 @@ router.post('/:shareType/:key/upload', forUpload(receiveUpload))
 */
 if (chunked) {
   router.post('/:shareType/:key/upload/start', forUpload(chunked.start))
-  router.put('/:shareType/:key/upload/:id', forUpload(chunked.chunk))
-  router.delete('/:shareType/:key/upload/:id', forUpload(chunked.cancel))
+  router.put('/:shareType/:key/upload/:id', shareTypeParam, asyncHandler(chunked.chunk))
+  router.delete('/:shareType/:key/upload/:id', shareTypeParam, asyncHandler(chunked.cancel))
 }
 
 /*

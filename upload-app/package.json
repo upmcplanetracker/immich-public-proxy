@@ -26,7 +26,6 @@
   "main": "dist/index.js",
   "dependencies": {
     "@ipp/core": "file:../shared",
-    "dayjs": "^1.11.13",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "preact": "^11.3.0",

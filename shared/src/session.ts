@@ -1,7 +1,6 @@
-import crypto from 'crypto'
 import cookieSession from 'cookie-session'
 import { NextFunction, Request, Response } from 'express-serve-static-core'
-import { decrypt, encrypt } from './encrypt'
+import { decrypt, encrypt, sessionKey } from './encrypt'
 import { isKey } from './immich/client'
 import { fetchSharedLink, slugLinksDisabled } from './immich/share'
 import { KeyType } from './types'
@@ -29,6 +28,12 @@ const UNLOCK_TTL_MS = 60 * 60 * 1000
  */
 export const MAX_UNLOCKS = 12
 
+/**
+ * Longest cookie value to send. Long passwords can pass the browsers' 4 KB
+ * limit with fewer than `MAX_UNLOCKS` entries.
+ */
+const MAX_COOKIE_LENGTH = 4000
+
 /** Longest password the unlock form accepts; anything longer is not a share password. */
 const MAX_PASSWORD_LENGTH = 1024
 
@@ -46,7 +51,8 @@ export interface SessionOptions {
 
 /**
  * Cookie-session middleware holding the encrypted share passwords. The
- * signing secret is random per process, so a restart signs every visitor out.
+ * signing secret is random per process, so a restart signs every visitor out,
+ * unless `IPP_SESSION_SECRET` is set.
  *
  * The cookie is marked `Secure` whenever the request arrived over HTTPS
  * (directly, or per `X-Forwarded-Proto` from a proxy `IPP_TRUST_PROXY`
@@ -58,7 +64,7 @@ export function sessionMiddleware ({ name, path = '/' }: SessionOptions) {
     path,
     httpOnly: true,
     sameSite: 'lax',
-    secret: crypto.randomBytes(32).toString('base64url')
+    secret: sessionKey('cookie ' + name).toString('base64url')
   })
   const secureMode = getConfigOption('ipp.cookieSecure', 'auto')
   return (req: Request, res: Response, next: NextFunction) => {
@@ -123,7 +129,10 @@ function pruneUnlocks (session: Record<string, unknown>) {
     else delete session[name]
   }
   live.sort((a, b) => b[1] - a[1])
-  for (const [name] of live.slice(MAX_UNLOCKS)) delete session[name]
+  for (const [name] of live.splice(MAX_UNLOCKS)) delete session[name]
+  // cookie-session stores the session as base64-encoded JSON
+  const cookieLength = () => Math.ceil(Buffer.byteLength(JSON.stringify(session)) / 3) * 4
+  while (live.length > 1 && cookieLength() > MAX_COOKIE_LENGTH) delete session[live.pop()![0]]
 }
 
 /**

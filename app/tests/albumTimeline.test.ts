@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { KeyType } from '@ipp/core'
+import { ImmichUnavailableError, KeyType } from '@ipp/core'
 import { getShareByKey, utcBucketKey } from '../src/immich'
 
 // 3.0-shaped responses: album `/shared-links/me` returns an empty assets[],
@@ -81,6 +81,7 @@ describe('album timeline enumeration (Immich 3.0)', () => {
   })
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('populates grid assets from the timeline and filters trashed', async () => {
@@ -241,13 +242,77 @@ describe('album timeline enumeration (Immich 3.0)', () => {
     expect(result.link!.assets).toEqual([])
   })
 
-  it('is invalid (not cached empty) when timeline enumeration fails upstream', async () => {
+  /** Serve the test album with `bucket` as its only timeline bucket. */
+  function albumWith (bucket: unknown, buckets: unknown = bucketsResponse) {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/shared-links/me')) return jsonResponse(sharedLinkResponse())
+      if (url.includes('/timeline/buckets')) return jsonResponse(buckets)
+      return jsonResponse(bucket)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('rejects as unavailable, and is not cached, when timeline enumeration fails upstream', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.includes('/shared-links/me')) return jsonResponse(sharedLinkResponse())
       if (url.includes('/timeline/buckets')) return jsonResponse({ message: 'boom' }, 500)
       throw new Error('Unexpected fetch to ' + url)
     }))
-    const result = await getShareByKey(uniqueKey(), undefined, KeyType.key)
-    expect(result.valid).toBe(false)
+    const key = uniqueKey()
+    await expect(getShareByKey(key, undefined, KeyType.key)).rejects.toThrow(ImmichUnavailableError)
+    vi.stubGlobal('fetch', routeFetch(sharedLinkResponse()))
+    expect((await getShareByKey(key, undefined, KeyType.key)).link!.assets).toHaveLength(2)
+  })
+
+  it('refuses a bucket whose columns are missing or misaligned rather than show a wrong album', async () => {
+    const { thumbhash, ...noThumbhash } = bucketResponse
+    const misaligned = { ...bucketResponse, isTrashed: [false, true] }
+    for (const bucket of [noThumbhash, misaligned, { message: 'nope' }, null]) {
+      albumWith(bucket)
+      await expect(getShareByKey(uniqueKey(), undefined, KeyType.key)).rejects.toThrow(ImmichUnavailableError)
+    }
+    albumWith(bucketResponse, null)
+    await expect(getShareByKey(uniqueKey(), undefined, KeyType.key)).rejects.toThrow(ImmichUnavailableError)
+    expect(thumbhash).toHaveLength(3)
+  })
+
+  it('keeps the album when one photo has a date that cannot be represented', async () => {
+    albumWith({
+      ...bucketResponse,
+      fileCreatedAt: ['+275760-09-12T23:00:00.000Z', '2026-06-02T00:00:00.000Z', '2026-06-01T00:00:00.000Z'],
+      localOffsetHours: [14, 0, 'junk']
+    })
+    const assets = (await getShareByKey(uniqueKey(), undefined, KeyType.key)).link!.assets
+    expect(assets).toHaveLength(2)
+    expect(assets.find(a => a.id.startsWith('a'))!.localDateTime).toBeUndefined()
+    expect(assets.find(a => a.id.startsWith('c'))!.localDateTime).toBe('2026-06-01T00:00:00.000Z')
+  })
+
+  it('warns when a bucket holds fewer photos than Immich announced', async () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation((line: string) => { lines.push(line) })
+    albumWith(bucketResponse, [{ timeBucket: '2026-06-01', count: 5 }])
+    await getShareByKey(uniqueKey(), undefined, KeyType.key)
+    expect(lines.some(line => line.includes('has 3 of 5 items'))).toBe(true)
+  })
+
+  it('asks for a few buckets at a time and keeps them in order', async () => {
+    let running = 0
+    let most = 0
+    const months = Array.from({ length: 40 }, (_, i) => ({ timeBucket: 'bucket-' + i, count: 1 }))
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/shared-links/me')) return jsonResponse(sharedLinkResponse())
+      if (url.includes('/timeline/buckets')) return jsonResponse(months)
+      most = Math.max(most, ++running)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      running--
+      const id = new URL(url).searchParams.get('timeBucket')
+      return jsonResponse({ id: [id], isImage: [true], thumbhash: ['x'] })
+    }))
+    const assets = (await getShareByKey(uniqueKey(), undefined, KeyType.key)).link!.assets
+    expect(assets.map(a => a.id)).toEqual(months.map(m => m.timeBucket))
+    expect(most).toBeLessThanOrEqual(8)
   })
 })

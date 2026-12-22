@@ -16,6 +16,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IMMICH_URL` | Both | Required. Immich as reached from inside the container, e.g. http://immich_server:2283. |
 | `PUBLIC_BASE_URL` | Both | Public URL of IPP, no trailing slash. Used for og:image link previews; the upload service links back with it. |
 | `IPP_PORT` | Both | Port to listen on inside the container. Default 3000. |
+| `IPP_SESSION_SECRET` | Both | Optional random text, 32 characters or more (openssl rand -hex 32). Set it and unlocked password-protected shares stay unlocked across a restart; unset, visitors enter the password again. |
 | `LOG_LEVEL` | Both | error \| warn \| info \| debug \| trace. Default info. debug adds a per-request access log and the full effective config. |
 | `LOG_HEARTBEAT_MINUTES` | Both | Log a "Still active" line after this many minutes with no log output. Default 60, 0 turns it off. Info level, so hidden at LOG_LEVEL=warn or error. |
 | `TZ` | Both | Time zone for log timestamps, e.g. America/New_York. Default UTC. |
@@ -49,7 +50,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_CONTENT_SECURITY_POLICY` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'` | policy string \| false | Both | Content-Security-Policy header for every response. false disables it; any other value replaces the default. |
 | `IPP_PASSWORD_MAX_ATTEMPTS` | `10` | whole number &gt;= 0 | Both | Wrong share passwords allowed per visitor IP (IPv6: per /64) per share before unlocking is refused (HTTP 429). 0 = no limit. |
 | `IPP_PASSWORD_LOCKOUT_MINUTES` | `15` | number &gt;= 1 | Both | Window for both password limits, in minutes; the count resets when it ends. |
-| `IPP_SHUTDOWN_TIMEOUT` | `8` | number &gt;= 0 | Both | Seconds to let in-flight downloads/uploads finish on stop. Keep below Podman/Docker's stop timeout (10 s by default). |
+| `IPP_SHUTDOWN_TIMEOUT` | `8` | number &gt;= 0, &lt;= 3600 | Both | Seconds to let in-flight downloads/uploads finish on stop. Keep below Podman/Docker's stop timeout (10 s by default). |
 
 ## Metadata shown to visitors
 
@@ -115,7 +116,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_UPLOAD_FIELD_SEPARATOR` | `,` | text | Upload | Single character that ends each visitor field in a stored filename. |
 | `IPP_UPLOAD_NOTIFY_URL` | *(empty)* | text | Upload | URL that receives a JSON POST per stored file. Empty = off. |
 | `IPP_UPLOAD_NOTIFY_HEADERS` | `{}` | JSON object | Upload | Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}. |
-| `IPP_UPLOAD_NOTIFY_TIMEOUT` | `10000` | number &gt;= 0 | Upload | Milliseconds to wait for the notification URL. |
+| `IPP_UPLOAD_NOTIFY_TIMEOUT` | `10000` | whole number &gt;= 1, &lt;= 600000 | Upload | Milliseconds to wait for the notification URL, on each of up to 3 attempts. |
 
 ## Logging
 

@@ -1,3 +1,5 @@
+import { monotonicNow } from './clock'
+
 /**
  * Counts failures per key in a fixed window that starts at the first failure.
  * Used to stop share passwords being guessed: key = visitor IP + share key.
@@ -18,7 +20,7 @@ export class FailureLimiter {
   private readonly max: number
   private readonly now: () => number
 
-  constructor (limit: () => number, windowMs: () => number, max = 10_000, now: () => number = Date.now) {
+  constructor (limit: () => number, windowMs: () => number, max = 10_000, now: () => number = monotonicNow) {
     this.limit = limit
     this.windowMs = windowMs
     this.max = max

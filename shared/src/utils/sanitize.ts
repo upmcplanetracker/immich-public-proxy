@@ -27,15 +27,23 @@ const reservedRe = /^\.+$/
 const windowsReservedRe = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
 const windowsTrailingRe = /[. ]+$/
 
+/**
+ * Drop halves of a surrogate pair left on their own, as cutting a string to
+ * length can. `encodeURIComponent` throws on one, which would fail a download.
+ */
+export function dropLoneSurrogates (text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '')
+}
+
 export function sanitize (input: string, replacement = ''): string {
   if (typeof input !== 'string') {
     throw new Error('Input must be string')
   }
-  return input
+  return dropLoneSurrogates(input
     .replace(illegalRe, replacement)
     .replace(controlRe, replacement)
     .replace(reservedRe, replacement)
     .replace(windowsReservedRe, replacement)
     .replace(windowsTrailingRe, replacement)
-    .slice(0, 254)
+    .slice(0, 254))
 }

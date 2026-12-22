@@ -89,6 +89,12 @@ describe('uploadTimestamp', () => {
     expect(uploadTimestamp('2026-09-14T07:18:00.000Z')).toBe('2026-09-14T07:18:00.000Z')
   })
 
+  it('falls back to now for a time with no zone, or in the future', () => {
+    for (const input of ['2020-01-01T00:00:00', '2020-01-01', '2020', '2099-01-01T00:00:00.000Z', '2026-13-45T00:00:00Z']) {
+      expect(Math.abs(Date.parse(uploadTimestamp(input)) - Date.now())).toBeLessThan(5000)
+    }
+  })
+
   it('falls back to now for junk or missing input', () => {
     for (const input of ['not a date', '', undefined, 42]) {
       expect(Number.isNaN(Date.parse(uploadTimestamp(input)))).toBe(false)

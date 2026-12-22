@@ -26,6 +26,8 @@ function fetchDetail (id: string): Promise<AssetMetadata | null> {
     .then(res => (res.ok ? res.json() as Promise<AssetMetadata> : null))
     .catch(() => null)
   detailCache.set(id, promise)
+  // A failure is not kept, so opening the photo again tries again
+  promise.then(meta => { if (!meta) detailCache.delete(id) })
   return promise
 }
 

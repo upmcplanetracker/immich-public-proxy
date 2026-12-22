@@ -151,6 +151,39 @@ describe('values damaged by systemd Environment= word splitting', () => {
     expect(String(warn.mock.calls[0][0])).toContain('ends with a comma')
   })
 
+  it('rejects values that would crash or break every response', () => {
+    const problems: Array<[string, string, string]> = [
+      ['IPP_TRUST_PROXY', '300.0.0.1', 'ipp.trustProxy'],
+      ['IPP_TRUST_PROXY', '10.0.0.0/33', 'ipp.trustProxy'],
+      ['IPP_TRUST_PROXY', ':::', 'ipp.trustProxy'],
+      ['IPP_CONTENT_SECURITY_POLICY', 'default-src \u2018self\u2019', 'ipp.contentSecurityPolicy'],
+      ['IPP_RESPONSE_HEADERS', '{"Bad Name": "x"}', 'ipp.responseHeaders'],
+      ['IPP_RESPONSE_HEADERS', '{"X-A": "line\\nbreak"}', 'ipp.responseHeaders'],
+      ['IPP_RESPONSE_HEADERS', '{"X-A": {"nested": true}}', 'ipp.responseHeaders'],
+      ['IPP_CUSTOM_INVALID_RESPONSE', '100', 'ipp.customInvalidResponse'],
+      ['IPP_CUSTOM_INVALID_RESPONSE', 'https://', 'ipp.customInvalidResponse'],
+      ['IPP_SHUTDOWN_TIMEOUT', '9999999', 'ipp.shutdownTimeout'],
+      ['IPP_UPLOAD_NOTIFY_TIMEOUT', '0', 'ipp.upload.notifyTimeout']
+    ]
+    for (const [name, value, path] of problems) {
+      loadConfig({ env: { [name]: value } })
+      expect(getConfigOption(path), name + '=' + value).toEqual(OPTIONS.find(o => o.path === path)!.default)
+    }
+  })
+
+  it('keeps a header given as a number instead of dropping it', () => {
+    loadConfig({ env: { IPP_UPLOAD_NOTIFY_HEADERS: '{"X-Priority": 5}' } })
+    expect(getConfigOption('ipp.upload.notifyHeaders')).toEqual({ 'X-Priority': '5' })
+  })
+
+  it('never logs a refused header value, which may be a token', () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation((line: string) => { lines.push(line) })
+    loadConfig({ env: { IPP_UPLOAD_NOTIFY_HEADERS: '{"Authorization": "s3cret\\n"}' } })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain('s3cret')
+  })
+
   it('explains JSON whose quotes were stripped', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     loadEnv({ IPP_RESPONSE_HEADERS: '{Cache-Control:public, max-age=2592000}' })

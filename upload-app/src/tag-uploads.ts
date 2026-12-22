@@ -68,13 +68,42 @@ export interface TagSummary {
 }
 
 /** A failed Immich call, with a message fit for the owner. */
-export class ImmichError extends Error {}
+export class ImmichError extends Error {
+  /** Whether the same call may work if made again. */
+  readonly temporary: boolean
+  constructor (message: string, temporary = false) {
+    super(message)
+    this.temporary = temporary
+  }
+}
 
-/** One JSON call to the Immich API, authenticated with the owner's key. */
+/** How long Immich may take over one call; a large search or batch is slow on a small host. */
+const CALL_TIMEOUT_MS = 120_000
+/** Pauses before each retry of a call. */
+const RETRY_DELAYS_MS = [2000, 10_000]
+
+/**
+ * One JSON call to the Immich API, authenticated with the owner's key. Every
+ * call the script makes can be repeated without changing the result, so a
+ * failed connection or a 5xx is retried.
+ */
 async function immich<T> (apiKey: string, method: string, path: string, body?: unknown): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await callImmich<T>(apiKey, method, path, body)
+    } catch (e) {
+      if (!(e instanceof ImmichError) || !e.temporary || attempt >= RETRY_DELAYS_MS.length) throw e
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]))
+    }
+  }
+}
+
+async function callImmich<T> (apiKey: string, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
     res = await fetch(apiUrl() + path, {
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      redirect: 'manual',
       method,
       headers: {
         'x-api-key': apiKey,
@@ -84,7 +113,7 @@ async function immich<T> (apiKey: string, method: string, path: string, body?: u
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   } catch (e) {
-    throw new ImmichError('Could not reach Immich at ' + apiUrl() + ': ' + describeError(e) + '. ' + connectionHint(e))
+    throw new ImmichError('Could not reach Immich at ' + apiUrl() + ': ' + describeError(e) + '. ' + connectionHint(e), true)
   }
   if (!res.ok) {
     const reply = await res.json().catch(() => null) as { message?: unknown } | null
@@ -93,9 +122,13 @@ async function immich<T> (apiKey: string, method: string, path: string, body?: u
     if (typeof message === 'string' && message) text += ': ' + message
     if (res.status === 401) text += '. Check IMMICH_API_KEY.'
     if (res.status === 403) text += '. The API key needs the permissions ' + PERMISSIONS + '.'
-    throw new ImmichError(text)
+    throw new ImmichError(text, res.status >= 500 || res.status === 429)
   }
-  return await res.json() as T
+  try {
+    return await res.json() as T
+  } catch (e) {
+    throw new ImmichError(method + ' ' + path + ' gave an unreadable answer: ' + describeError(e), true)
+  }
 }
 
 /**
@@ -106,21 +139,26 @@ async function immich<T> (apiKey: string, method: string, path: string, body?: u
  */
 async function findUploads (apiKey: string, prefix: string): Promise<Asset[]> {
   const me = await immich<{ id: string }>(apiKey, 'GET', '/users/me')
-  const found: Asset[] = []
-  let page: string | null = '1'
-  while (page) {
-    const reply: { assets: { items: Asset[], nextPage: string | null } } = await immich(apiKey, 'POST', '/search/metadata', {
+  if (typeof me?.id !== 'string') throw new ImmichError('GET /users/me gave no user id. Check IMMICH_URL.')
+  // By id: an upload arriving during the search moves an asset onto the next page, to be listed twice
+  const found = new Map<string, Asset>()
+  let page = 1
+  for (;;) {
+    const reply: { assets?: { items?: Asset[], nextPage?: string | null } } = await immich(apiKey, 'POST', '/search/metadata', {
       originalFileName: prefix,
-      page: Number(page),
+      page,
       size: SEARCH_PAGE_SIZE
     })
+    if (!Array.isArray(reply?.assets?.items)) throw new ImmichError('POST /search/metadata gave no list of assets')
     for (const asset of reply.assets.items) {
       if (asset.ownerId !== me.id || asset.isTrashed || asset.visibility === 'hidden') continue
-      if (asset.originalFileName.startsWith(prefix)) found.push(asset)
+      if (asset.originalFileName?.startsWith(prefix)) found.set(asset.id, asset)
     }
-    page = reply.assets.nextPage
+    const next = Number(reply.assets.nextPage)
+    // Only ever forwards, or a repeated page number would loop forever
+    if (!reply.assets.nextPage || !(next > page)) return [...found.values()]
+    page = next
   }
-  return found
 }
 
 /** `count` and the noun, singular or plural. */
@@ -179,7 +217,7 @@ export async function tagUploads (options: TagOptions): Promise<TagSummary> {
         tagIds: [tagId],
         assetIds: ids.slice(start, start + TAG_BATCH_SIZE)
       })
-      added += reply.count
+      added += Number(reply?.count) || 0
     }
     summary.tagged += added
     print(tag + ': ' + files(ids.length) + ', ' + added + ' newly tagged')
@@ -251,6 +289,7 @@ export async function main (argv: string[]): Promise<number> {
   } catch (e) {
     if (!(e instanceof ImmichError)) throw e
     console.error(e.message)
+    if (values.apply) console.error('Some files may already be tagged. Running this again is safe and picks up the rest.')
     return 1
   }
 }

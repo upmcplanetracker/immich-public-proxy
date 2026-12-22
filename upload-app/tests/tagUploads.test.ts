@@ -164,6 +164,34 @@ describe('tagUploads', () => {
     expect([...immich.tags.keys()]).toEqual(['Guests/2026/ann'])
   })
 
+  describe('when Immich misbehaves', () => {
+    const asset = (id: string) => ({ id, ownerId: ME, originalFileName: 'ipp_upload_ann,' + id + '.jpg', visibility: 'timeline', isTrashed: false })
+    /** `/users/me` answers; `search` gives each page. */
+    const searching = (search: (page: number) => Response | Promise<Response>) => vi.fn(async (url: string, init: RequestInit) =>
+      url.endsWith('/users/me') ? Response.json({ id: ME }) : search(JSON.parse(String(init.body)).page))
+
+    it('ends when the next page number does not advance, and counts an asset listed twice once', async () => {
+      vi.stubGlobal('fetch', searching(page => Response.json({ assets: { items: [asset('a'), asset('b')], nextPage: page === 1 ? '2' : '2' } })))
+      const summary = await tagUploads(options())
+      expect(summary.named.get('ann')).toHaveLength(2)
+    })
+
+    it('retries a 5xx and an unreadable answer, then carries on', async () => {
+      vi.useFakeTimers()
+      const answers = [Response.json({ message: 'busy' }, { status: 503 }), new Response('{"assets":'), Response.json({ assets: { items: [asset('a')], nextPage: null } })]
+      vi.stubGlobal('fetch', searching(() => answers.shift()!))
+      const run = tagUploads(options())
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect((await run).named.get('ann')).toHaveLength(1)
+      vi.useRealTimers()
+    })
+
+    it('reports an answer that is not a list of assets', async () => {
+      vi.stubGlobal('fetch', searching(() => Response.json({})))
+      await expect(tagUploads(options())).rejects.toThrow(/no list of assets/)
+    })
+  })
+
   it('stops with a useful message when Immich refuses the key', async () => {
     vi.stubGlobal('fetch', fakeImmich().fetch)
     await expect(tagUploads(options({ apiKey: 'bad-key' }))).rejects.toThrow(/status 401: Invalid API key\. Check IMMICH_API_KEY\./)

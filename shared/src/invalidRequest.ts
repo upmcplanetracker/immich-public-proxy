@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express-serve-static-core'
 import { getConfigOption } from './config/access'
 import { addNoStoreHeaders } from './http'
+import { ImmichUnavailableError } from './immich/client'
 import { log } from './utils/log'
 import { maskPath } from './utils/mask'
 
@@ -72,14 +73,28 @@ export function respondToInvalidRequest (res: Response, defaultResponse: number 
   handler(res, defaultResponse, logMessage)
 }
 
+/** Seconds a visitor is told to wait when Immich could not be asked. */
+const UNAVAILABLE_RETRY_SECONDS = 5
+
 /**
  * Terminal Express error middleware. Logs the error server-side, then applies the
- * same privacy policy as any other invalid request.
+ * same privacy policy as any other invalid request. Immich being unavailable is
+ * a 503 rather than a 404: the share may be fine, and a client can try again.
+ *
+ * Once headers are out, the connection is dropped. Ending the response would
+ * complete it, and the visitor would keep a truncated file as a whole one.
  */
 export function errorHandler (err: unknown, req: Request, res: Response, _next: NextFunction): void {
-  log.error('Error handling ' + req.method + ' ' + maskPath(req.path), err)
+  const unavailable = err instanceof ImmichUnavailableError
+  if (unavailable) log.warn('Immich unavailable for ' + req.method + ' ' + maskPath(req.path) + ': ' + err.message)
+  else log.error('Error handling ' + req.method + ' ' + maskPath(req.path), err)
   if (res.headersSent) {
-    res.end()
+    if (!res.writableEnded) res.destroy()
+    return
+  }
+  if (unavailable) {
+    res.set('Retry-After', String(UNAVAILABLE_RETRY_SECONDS))
+    respondToInvalidRequest(res, 503, 'Immich unavailable for ' + maskPath(req.path))
     return
   }
   respondToInvalidRequest(res, 404, 'Unhandled error for ' + maskPath(req.path))

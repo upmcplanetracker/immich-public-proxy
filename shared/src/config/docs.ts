@@ -127,6 +127,8 @@ export function renderEnvExample (): string {
     '# Public URL of IPP for link previews; empty = derived from each request',
     'PUBLIC_BASE_URL=',
     'IPP_PORT=3000',
+    '# Keeps unlocked shares unlocked across a restart; make one with: openssl rand -hex 32',
+    '# IPP_SESSION_SECRET=',
     '# error | warn | info | debug | trace',
     'LOG_LEVEL=info',
     '# Log timestamp time zone, e.g. America/New_York',
