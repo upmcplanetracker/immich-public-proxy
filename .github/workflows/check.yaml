@@ -1,0 +1,79 @@
+name: Check
+
+# Lint, build and test on every pull request and every push to main. Publishes
+# nothing. The release workflow (ci.yaml) calls this first, so a tag whose
+# tests fail never reaches GHCR.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The LTS line, as in the Dockerfiles (node:lts-alpine)
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+
+  # Not on a release: ci.yaml builds and scans the same images itself
+  image:
+    name: Build and start ${{ matrix.name }} image
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: proxy
+            dockerfile: Dockerfile
+          - name: upload
+            dockerfile: Dockerfile.upload
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --build-arg PACKAGE_VERSION=check -f "${{ matrix.dockerfile }}" -t check:ci .
+
+      # As the docs run it: read-only, no capabilities. There is no Immich here,
+      # so a static file shows the server is up and the healthcheck must fail.
+      - name: Start it, ask for a page, stop it
+        run: |
+          docker run -d --name check --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -e IMMICH_URL=http://127.0.0.1:9 -p 3000:3000 check:ci
+          trap 'docker logs check' EXIT
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/share/static/pico.min.css
+          if docker exec check node dist/healthcheck.js; then
+            echo '::error::The healthcheck passed with no Immich to reach'
+            exit 1
+          fi
+          docker stop --time 15 check
+          test "$(docker inspect -f '{{.State.ExitCode}}' check)" = 0

@@ -34,7 +34,7 @@ Deployment, sharing and development notes. The full list of environment variable
 | `ghcr.io/upmcplanetracker/immich-public-proxy-upload:latest` | Optional visitor upload service |
 
 Built by `.github/workflows/ci.yaml`: one build per image, linux/amd64, pushed to GHCR with the repository's
-`GITHUB_TOKEN`. Pushing commits never builds anything. Only these do:
+`GITHUB_TOKEN`. Pushing commits never publishes anything. Only these do, once the checks below pass:
 
 - **Pushing a `v*` tag** (a release) publishes `X.Y.Z`, `X.Y`, `latest` and `sha-<short>`.
 - **Running it by hand** (Actions tab → Build and publish Docker images → Run workflow) builds the chosen branch as
@@ -53,9 +53,11 @@ git tag v1.0.4 && git push origin v1.0.4
 ```
 
 **Dependabot** (`.github/dependabot.yml`) opens weekly PRs on Mondays for npm, the Docker base image and GitHub
-Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. CI doesn't run on PRs,
-so run `npm ci && npm test` locally (or check out the PR branch) before merging. Merging doesn't build; the update
-ships with your next release tag.
+Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. Merging doesn't publish;
+the update ships with your next release tag.
+
+**Checks** (`.github/workflows/check.yaml`) run on every PR and every push to main: lint, build, unit tests, and a
+build and start of both images.
 
 ## Quick start
 
@@ -127,6 +129,20 @@ Immich API key:
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js          # dry run
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js --apply
 ```
+
+## Restarts and outages
+
+Nothing is stored on disk. What a restart, or Immich being away, does:
+
+| What | On a restart | While Immich is away |
+|---|---|---|
+| Unlocked password-protected shares | Locked again, unless `IPP_SESSION_SECRET` is set (`openssl rand -hex 32`, the same value on both containers) | Stay unlocked |
+| Galleries and photos | Back at once; the first view asks Immich for the list again | HTTP 503 with `Retry-After`, never counted as an unknown link or a wrong password |
+| Zip downloads | Get `IPP_SHUTDOWN_TIMEOUT` to finish, then break visibly | Break visibly; no zip is quietly missing files |
+| Visitor uploads | The page sends the file again by itself for about 30 seconds, then offers Retry. Immich can't resume, so a chunked file starts over | The same |
+| Rate limits and lockouts | Start from zero | Unaffected |
+
+Sending a file twice is safe: Immich recognises it by checksum and keeps one copy.
 
 ## How sharing works
 
