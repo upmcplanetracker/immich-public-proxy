@@ -1,0 +1,111 @@
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import express from 'express'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
+import { sessionKey } from '../src/encrypt'
+import { listenPort } from '../src/healthcheck'
+import { listen, runtimeEnvProblems } from '../src/runtime'
+import { backgroundWork, finishBeforeExit } from '../src/utils/background'
+import { sanitize } from '../src/utils/sanitize'
+import { cachedPromise, TtlLruCache } from '../src/utils/ttlLruCache'
+
+// Startup, restart and shutdown, and the environment they read
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('listen', () => {
+  it('exits with an error when the port is taken, rather than report that it is listening', async () => {
+    const lines: string[] = []
+    for (const fn of ['log', 'warn', 'error'] as const) vi.spyOn(console, fn).mockImplementation((l: string) => { lines.push(l) })
+    const taken = createServer()
+    await new Promise<void>(resolve => taken.listen(0, resolve))
+    vi.stubEnv('IPP_PORT', String((taken.address() as AddressInfo).port))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })))
+    const events = ['uncaughtException', 'unhandledRejection', 'SIGTERM', 'SIGINT'] as const
+    const before = events.map(event => process.listeners(event as never))
+
+    const exited = new Promise(resolve => {
+      vi.spyOn(process, 'exit').mockImplementation(((code: number) => { resolve(code) }) as never)
+    })
+    listen(express(), 'Test service')
+    expect(await exited).toBe(1)
+    expect(lines.some(line => /Could not listen/.test(line))).toBe(true)
+
+    events.forEach((event, i) => {
+      for (const listener of process.listeners(event as never)) {
+        if (!before[i].includes(listener as never)) process.removeListener(event, listener as never)
+      }
+    })
+    taken.close()
+  })
+})
+
+describe('environment', () => {
+  it('uses 3000 for anything that is not a port number', () => {
+    for (const raw of ['', 'abc', '0', '-1', '99999', '80.5', undefined]) expect(listenPort(raw)).toBe(3000)
+    expect(listenPort('8080')).toBe(8080)
+  })
+
+  it('names each mistake, and nothing when all is well', () => {
+    expect(runtimeEnvProblems({ TZ: 'America/New_York', IPP_PORT: '3003', PUBLIC_BASE_URL: 'https://photos.example.com' })).toEqual([])
+    expect(runtimeEnvProblems({ TZ: ':UTC' })).toEqual([])
+    const problems = runtimeEnvProblems({ TZ: 'America/NewYork', IPP_PORT: '99999', PUBLIC_BASE_URL: '"https://x"', IPP_SESSION_SECRET: 'short-one' })
+    expect(problems.map(p => p.split(/[= ]/)[0])).toEqual(['IPP_PORT', 'TZ', 'PUBLIC_BASE_URL', 'IPP_SESSION_SECRET'])
+    expect(problems.join()).not.toContain('short-one')
+  })
+})
+
+describe('sessionKey', () => {
+  it('is the same after a restart with IPP_SESSION_SECRET, and differs by purpose', () => {
+    vi.stubEnv('IPP_SESSION_SECRET', 'x'.repeat(32))
+    expect(sessionKey('a')).toEqual(sessionKey('a'))
+    expect(sessionKey('a')).not.toEqual(sessionKey('b'))
+    expect(sessionKey('a')).toHaveLength(32)
+  })
+
+  it('is random without a secret, or with one too short to be safe', () => {
+    for (const secret of ['', 'short']) {
+      vi.stubEnv('IPP_SESSION_SECRET', secret)
+      expect(sessionKey('a')).not.toEqual(sessionKey('a'))
+    }
+  })
+})
+
+describe('backgroundWork', () => {
+  it('waits for everything handed over, failures and late additions included', async () => {
+    const done: string[] = []
+    const work = async (name: string, ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+      done.push(name)
+    }
+    finishBeforeExit(work('first', 5).then(() => { finishBeforeExit(work('second', 5)) }))
+    finishBeforeExit(Promise.reject(new Error('lost'))).catch(() => {})
+    await backgroundWork()
+    expect(done).toEqual(['first', 'second'])
+  })
+})
+
+describe('sanitize', () => {
+  it('never leaves half an emoji, which encodeURIComponent throws on', () => {
+    const name = sanitize('a'.repeat(253) + '😀')
+    expect(() => encodeURIComponent(name)).not.toThrow()
+    expect(sanitize('party 🎉')).toBe('party 🎉')
+  })
+})
+
+describe('cachedPromise', () => {
+  it('does not evict the entry that replaced a slow failure', async () => {
+    const cache = new TtlLruCache<Promise<string>>({ ttlMs: 5, max: 10 })
+    let fail!: (e: Error) => void
+    const slow = cachedPromise(cache, 'k', () => new Promise((_resolve, reject) => { fail = reject }))
+    await new Promise(resolve => setTimeout(resolve, 10))
+    cache.set('k', Promise.resolve('fresh'))
+    fail(new Error('late'))
+    await slow.catch(() => {})
+    expect(await cache.get('k')).toBe('fresh')
+  })
+})

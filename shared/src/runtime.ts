@@ -2,7 +2,11 @@ import type { Server } from 'http'
 import type { Express, NextFunction, Request, Response } from 'express-serve-static-core'
 import { ConfigError, loadConfig, logEffectiveConfig } from './config/loader'
 import { getConfigOption, getNumericConfigOption } from './config/access'
-import { enforceMinimumImmichVersion } from './immich/client'
+import { sessionSecretProblem } from './encrypt'
+import { listenPort, portNumber } from './healthcheck'
+import { apiUrl, enforceMinimumImmichVersion, immichUrlProblem } from './immich/client'
+import { startMetrics } from './metrics'
+import { backgroundWork } from './utils/background'
 import { describeError, getLogLevel, isLevelEnabled, log, startHeartbeat } from './utils/log'
 import { maskPath } from './utils/mask'
 
@@ -10,6 +14,9 @@ import { maskPath } from './utils/mask'
   Process lifecycle shared by IPP and the upload service: config + logging
   bootstrap, the debug access log, listen, and crash/shutdown handling.
 */
+
+/** What `bootstrap` started, for the metrics. */
+let running = { component: 'ipp', version: 'dev' }
 
 /**
  * Load config from the environment and configure logging. On a config error
@@ -28,9 +35,36 @@ export function bootstrap (component: 'ipp' | 'upload', version: string): void {
   }
   log.info('Starting ' + (component === 'ipp' ? 'Immich Public Proxy' : 'IPP upload service') + ' ' + version +
     ' (node ' + process.version + ', log level ' + getLogLevel() + ', TZ ' + (process.env.TZ || 'UTC') + ')')
-  if (!process.env.IMMICH_URL) log.error('IMMICH_URL is not set; every request to Immich will fail.')
-  else log.info('Immich API at ' + process.env.IMMICH_URL.replace(/\/*$/, ''))
+  const immichProblem = immichUrlProblem()
+  if (immichProblem) log.error(immichProblem + '. Every request to Immich will fail.')
+  else log.info('Immich API at ' + apiUrl().replace(/\/api$/, ''))
+  for (const problem of runtimeEnvProblems()) log.warn(problem)
   logEffectiveConfig(component)
+  running = { component, version }
+}
+
+/** Mistakes in the variables the app reads directly, which the option schema does not check. */
+export function runtimeEnvProblems (env: NodeJS.ProcessEnv = process.env): string[] {
+  const problems: string[] = []
+  const port = (env.IPP_PORT || '').trim()
+  if (port && listenPort(port) !== Number(port)) problems.push('IPP_PORT=' + JSON.stringify(port) + ' is not a port number. Using 3000.')
+  const metricsPort = (env.IPP_METRICS_PORT || '').trim()
+  if (metricsPort && !portNumber(metricsPort)) problems.push('IPP_METRICS_PORT=' + JSON.stringify(metricsPort) + ' is not a port number. Metrics are off.')
+  if (env.TZ) {
+    try {
+      Intl.DateTimeFormat('en', { timeZone: env.TZ.replace(/^:/, '') })
+    } catch {
+      // Node falls back to UTC without a word
+      problems.push('TZ=' + JSON.stringify(env.TZ) + ' is not a time zone name such as America/New_York. Log times and expiry dates will be in UTC.')
+    }
+  }
+  const publicUrl = (env.PUBLIC_BASE_URL || '').trim()
+  if (publicUrl && !/^https?:\/\/[^\s"']+$/i.test(publicUrl)) {
+    problems.push('PUBLIC_BASE_URL=' + JSON.stringify(publicUrl) + ' is not an http(s) URL. Link previews and the link back from the upload page will not work.')
+  }
+  const secret = sessionSecretProblem(env.IPP_SESSION_SECRET)
+  if (secret) problems.push(secret)
+  return problems
 }
 
 /**
@@ -105,7 +139,18 @@ export function accessLog () {
  * handlers. Returns the server so callers can tune timeouts.
  */
 export function listen (app: Express, label: string): Server {
-  const port = Number(process.env.IPP_PORT) || 3000
+  const port = listenPort()
+  // Express 5 also calls back with a listen error, such as a port already in use
+  const server = app.listen(port, (err?: Error) => {
+    if (err) {
+      log.error('Could not listen on port ' + port, err)
+      process.exit(1)
+    }
+    log.info(label + ' listening on port ' + port)
+    startHeartbeat()
+    startMetrics(running.component, running.version)
+    enforceMinimumImmichVersion().catch(e => log.error('Immich version check failed', e))
+  })
 
   // Exit non-zero on an uncaught exception, so the container restarts
   process.on('uncaughtException', (err) => {
@@ -124,9 +169,10 @@ export function listen (app: Express, label: string): Server {
   /*
     Graceful stop: refuse new connections, drop idle keep-alives, and give
     in-flight downloads and uploads IPP_SHUTDOWN_TIMEOUT seconds to finish
-    before exiting. Keep that below the container's stop timeout (Podman and
-    Docker send SIGKILL after 10 s unless StopTimeout / stop_grace_period says
-    otherwise).
+    before exiting. That includes work whose visitor has already gone, such as
+    an upload Immich is still storing or a notification still to be delivered.
+    Keep that below the container's stop timeout (Podman and Docker send SIGKILL
+    after 10 s unless StopTimeout / stop_grace_period says otherwise).
   */
   let stopping = false
   const shutdown = (signal: string) => {
@@ -140,19 +186,14 @@ export function listen (app: Express, label: string): Server {
       process.exit(0)
     }, timeoutMs)
     timer.unref()
-    server.close(() => {
+    server.close(async () => {
       log.info('All connections closed')
+      await backgroundWork()
       process.exit(0)
     })
     server.closeIdleConnections()
   }
   process.on('SIGTERM', () => shutdown('SIGTERM'))
   process.on('SIGINT', () => shutdown('SIGINT'))
-
-  const server = app.listen(port, () => {
-    log.info(label + ' listening on port ' + port)
-    startHeartbeat()
-    enforceMinimumImmichVersion().catch(e => log.error('Immich version check failed', e))
-  })
   return server
 }

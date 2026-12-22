@@ -2,7 +2,7 @@ import { pipeline, PassThrough, Readable } from 'stream'
 import { finished as streamEnd } from 'stream/promises'
 import crypto from 'crypto'
 import { Response } from 'express-serve-static-core'
-import { KeyType, log as rootLog, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
+import { countMetric, describeError, finishBeforeExit, KeyType, log as rootLog, RouteRequest, SharedLink } from '@ipp/core'
 import { ForwardResult, forwardUpload } from './forward'
 import { Admit, Admitted, BODY_IDLE_MS, BODY_MIN_BYTES_PER_INTERVAL, declaredLength, finishUpload, incomingUpload, refuse } from './receive'
 import { createIdleTimeoutStream, IdleTimeoutError } from './idleTimeoutStream'
@@ -42,9 +42,14 @@ const OPEN_RETRY_SECONDS = 60
 
 const ID_PATTERN = /^[0-9a-f]{32}$/
 
+/** Longest delay `setTimeout` takes; past it the timer fires at once and would drop every upload. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 interface ChunkedUpload {
   admitted: Admitted
   shareKey: string
+  /** The page's own name for this upload, so a `start` whose reply was lost can be asked again. */
+  token?: string
   /** Bytes written to Immich so far. */
   offset: number
   /** The offset when the idle timer last started. */
@@ -71,13 +76,15 @@ export type ChunkOutcome =
 export interface ChunkedUploads {
   /** Uploads still sending to Immich for the share with this id. */
   openFor: (shareId: string) => number
-  start: (admitted: Admitted, shareKey: string) => string
+  start: (admitted: Admitted, shareKey: string, token?: string) => string
+  /** The id of the upload an earlier `start` with this token opened, if it is still open. */
+  startedAs: (token: string | undefined, shareKey: string) => string | undefined
   receive: (id: string, shareKey: string, offset: number, length: number, chunk: Readable) => Promise<ChunkOutcome>
   cancel: (id: string, shareKey: string) => boolean
 }
 
 export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number, forward?: typeof forwardUpload }): ChunkedUploads {
-  const idleMs = opts.idleMs ?? Math.max(CHUNK_MIN_IDLE_MS, opts.chunkSize / CHUNK_MIN_BYTES_PER_SECOND * 1000)
+  const idleMs = Math.min(MAX_TIMER_MS, opts.idleMs ?? Math.max(CHUNK_MIN_IDLE_MS, opts.chunkSize / CHUNK_MIN_BYTES_PER_SECOND * 1000))
   const forward = opts.forward ?? forwardUpload
   const uploads = new Map<string, ChunkedUpload>()
 
@@ -92,6 +99,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
     upload.controller.abort()
     upload.body.destroy()
     upload.admitted.release()
+    countMetric('ipp_uploads_total', 'cancelled')
   }
 
   /** Expire an upload that has gone quiet, or a finished one whose answer has had time to be fetched. */
@@ -124,18 +132,30 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
       return open
     },
 
-    start (admitted, shareKey) {
+    startedAs (token, shareKey) {
+      if (!token) return undefined
+      for (const [id, upload] of uploads) {
+        if (upload.token === token && upload.shareKey === shareKey && !upload.settled) return id
+      }
+      return undefined
+    },
+
+    start (admitted, shareKey, token) {
       const id = crypto.randomBytes(16).toString('hex')
       const body = new PassThrough()
       const controller = new AbortController()
       const upload: ChunkedUpload = {
         admitted,
         shareKey,
+        token,
         offset: 0,
         armedAt: 0,
         body,
         controller,
-        result: forward(admitted.permit, incomingUpload(admitted, body), controller.signal)
+        result: forward(admitted.permit, incomingUpload(admitted, body), controller.signal).catch((e): ForwardResult => {
+          log.error('Upload ' + admitted.filename + ' failed: ' + describeError(e))
+          return { ok: false, status: 500, reason: 'The upload failed' }
+        })
       }
       upload.result.then(answer => {
         upload.answer = answer
@@ -202,7 +222,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
       if (upload.answer) return finished(id, upload, upload.answer)
       if (upload.offset === upload.admitted.size) {
         upload.body.end()
-        const result = await upload.result
+        const result = await finishBeforeExit(upload.result)
         return uploads.get(id) === upload ? finished(id, upload, result) : { kind: 'gone' }
       }
       return upload.offset >= offset + length ? { kind: 'accepted', offset: upload.offset } : { kind: 'conflict', offset: upload.offset }
@@ -252,7 +272,8 @@ function respond (res: Response, outcome: ChunkOutcome): void {
       refuse(res, outcome.status, outcome.reason)
       return
     case 'gone':
-      respondToInvalidRequest(res, 404, 'Unknown upload')
+      // Always this status, whatever `customInvalidResponse` is: the page starts the file over on it
+      refuse(res, 404, 'Unknown upload')
       return
     case 'finished':
       if (!outcome.repeat) {
@@ -265,7 +286,13 @@ function respond (res: Response, outcome: ChunkOutcome): void {
   }
 }
 
-/** Build the handlers for `POST <share>/upload/start`, `PUT <share>/upload/<id>` and `DELETE <share>/upload/<id>`. */
+/**
+ * Build the handlers for `POST <share>/upload/start`, `PUT <share>/upload/<id>`
+ * and `DELETE <share>/upload/<id>`. Only `start` needs the share resolved. The
+ * other two are let in by the upload's random id: looking the share up for
+ * every chunk would end a long upload when the visitor's unlock expires, or
+ * when Immich misses one lookup, though the request it streams into is open.
+ */
 export function createChunkedReceiver (admit: Admit, uploads: ChunkedUploads, chunkSize: number) {
   return {
     start (req: RouteRequest, res: Response, link: SharedLink, keyType: KeyType): void {
@@ -273,6 +300,12 @@ export function createChunkedReceiver (admit: Admit, uploads: ChunkedUploads, ch
       // The page chunks only larger files; a smaller one would hold an upload open for almost none of the byte budget
       if (size !== undefined && size <= chunkSize) {
         refuse(res, 400, 'The file is too small to send in chunks')
+        return
+      }
+      const token = typeof req.query.token === 'string' && ID_PATTERN.test(req.query.token) ? req.query.token : undefined
+      const open = uploads.startedAs(token, req.params.key)
+      if (open) {
+        res.json({ id: open, chunkSize })
         return
       }
       // Before `admit`, so a refused start uses none of the rate limit or byte budget
@@ -283,7 +316,7 @@ export function createChunkedReceiver (admit: Admit, uploads: ChunkedUploads, ch
       }
       const admitted = admit(req, res, link, keyType, size)
       if (!admitted) return
-      res.json({ id: uploads.start(admitted, req.params.key), chunkSize })
+      res.json({ id: uploads.start(admitted, req.params.key, token), chunkSize })
     },
 
     async chunk (req: RouteRequest, res: Response): Promise<void> {
@@ -297,9 +330,9 @@ export function createChunkedReceiver (admit: Admit, uploads: ChunkedUploads, ch
       respond(res, await uploads.receive(req.params.id, req.params.key, offset, length, chunk))
     },
 
-    cancel (req: RouteRequest, res: Response): void {
+    async cancel (req: RouteRequest, res: Response): Promise<void> {
       if (!uploads.cancel(req.params.id, req.params.key)) {
-        respondToInvalidRequest(res, 404, 'Unknown upload')
+        refuse(res, 404, 'Unknown upload')
         return
       }
       res.status(204).end()

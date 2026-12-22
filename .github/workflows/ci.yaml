@@ -16,7 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    uses: ./.github/workflows/check.yaml
+    permissions:
+      contents: read
+
   build-and-push:
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -38,22 +44,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # PACKAGE_VERSION: from package.json, used for the version image tag.
       # APP_VERSION: what the app reports and uses to cache-bust static files,
       # so it must change on every build: the tag on a release (v1.2.3 -> 1.2.3),
-      # otherwise <package version>-<short sha>.
-      - name: Work out versions
+      # otherwise <latest release>-<short sha>. Taken from the tags, never from
+      # package.json, which nothing keeps in step with them.
+      - name: Work out version
         run: |
-          PACKAGE_VERSION=$(jq -r '.version' app/package.json)
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
-            if [ "${APP_VERSION}" != "${PACKAGE_VERSION}" ]; then
-              echo "::warning::Tag ${GITHUB_REF_NAME} does not match package.json ${PACKAGE_VERSION}; run 'npm run bump -- ${APP_VERSION}' next time"
-            fi
           else
-            APP_VERSION="${PACKAGE_VERSION}-${GITHUB_SHA::7}"
+            LATEST=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | sed -n '1s|.*refs/tags/v||p')
+            APP_VERSION="${LATEST:-0.0.0}-${GITHUB_SHA::7}"
           fi
-          echo "PACKAGE_VERSION=${PACKAGE_VERSION}" >> "$GITHUB_ENV"
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
 
       - name: Log in to GitHub Container Registry

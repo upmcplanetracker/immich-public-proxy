@@ -251,6 +251,23 @@ describe('createChunkedUploads', () => {
     }
   })
 
+  it('gives the budget back when sending to Immich throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const forward = async () => { throw new Error('bug') }
+    const uploads = createChunkedUploads({ chunkSize: 4, forward })
+    const id = uploads.start(admitted(file.length), 'key')
+    await tick()
+    expect(await uploads.receive(id, 'key', 0, 4, chunk(file.subarray(0, 4)))).toMatchObject({ kind: 'finished', result: { ok: false } })
+  })
+
+  it('does not drop every upload when the chunk size makes the wait longer than a timer can be', async () => {
+    const uploads = createChunkedUploads({ chunkSize: 1e15, forward: fakeForward().forward })
+    const id = uploads.start(admitted(file.length), 'key')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(await uploads.receive(id, 'key', 0, 4, chunk(file.subarray(0, 4)))).toEqual({ kind: 'accepted', offset: 4 })
+    uploads.cancel(id, 'key')
+  })
+
   it('cancels on request', async () => {
     const uploads = createChunkedUploads({ chunkSize: 4, forward: fakeForward().forward })
     const upload = admitted(file.length)
@@ -286,6 +303,23 @@ describe('createChunkedReceiver', () => {
     receiver.start({ query: { size: '5' }, params: { key: 'key' } } as never, res as never, share(), 'key' as never)
     expect(admit).toHaveBeenCalledOnce()
     expect(sent.body).toMatchObject({ chunkSize: 4 })
+  })
+
+  it('gives a start asked again with the same token the same upload, admitted once', () => {
+    const admit = vi.fn<Admit>(() => admitted(file.length))
+    const receiver = createChunkedReceiver(admit, createChunkedUploads({ chunkSize: 4, forward: fakeForward().forward }), 4)
+    const start = (token: string, key = 'key') => {
+      const { res, sent } = response()
+      receiver.start({ query: { size: '10', token }, params: { key } } as never, res as never, share(), 'key' as never)
+      return (sent.body as { id: string }).id
+    }
+    const token = 'a'.repeat(32)
+    const id = start(token)
+    expect(start(token)).toBe(id)
+    expect(admit).toHaveBeenCalledTimes(1)
+    expect(start('b'.repeat(32))).not.toBe(id)
+    expect(start(token, 'other-share')).not.toBe(id)
+    expect(start('')).not.toBe(start(''))
   })
 
   it('refuses a start once 20 uploads to the share are open, and counts a finished one as closed', async () => {

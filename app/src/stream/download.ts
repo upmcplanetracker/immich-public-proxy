@@ -1,5 +1,5 @@
-import { Asset, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
-import { assetFetchUrl, authHeadersForAsset } from '../immich'
+import { Asset, isImmichTrouble, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
+import { assetFetchUrl, authHeadersForAsset, forgetShareOf } from '../immich'
 import { Response } from 'express-serve-static-core'
 import { Archiver, ZipArchive } from 'archiver'
 import { resolveDownloadEndpoint, ImageEndpoint } from '../gallery/sizing'
@@ -92,6 +92,8 @@ export async function downloadAssets (res: Response, share: SharedLink, assets: 
     const fetched = await fetchOne(share, asset, positions.get(asset.id), controller.signal)
     if (fetched === null) break // aborted while waiting on Immich
     if ('failure' in fetched) {
+      const { status } = fetched.failure
+      if (status !== undefined && !isImmichTrouble(status)) forgetShareOf(asset)
       if (!piped) {
         archive.abort()
         respondToInvalidRequest(res, 404, describeFailure(share, fetched.failure))
@@ -213,9 +215,8 @@ async function fetchOne (share: SharedLink, asset: Asset, position: AssetPositio
 
   const endpoint = resolveDownloadEndpoint(asset, share.allowDownload !== false)
   const url = assetFetchUrl(asset, endpoint.subpath, endpoint.sizeQueryParam)
-  const reqAuthHeaders = await authHeadersForAsset(asset)
 
-  const fetched = await fetchHeadersWithRetry(url, reqAuthHeaders, MAX_ATTEMPTS, HEADER_TIMEOUT_MS, signal, asset)
+  const fetched = await fetchHeadersWithRetry(url, MAX_ATTEMPTS, HEADER_TIMEOUT_MS, signal, asset)
   if (fetched === null) return null
   if ('failure' in fetched) return { failure: { ...fetched.failure, asset, url } }
 
@@ -249,7 +250,6 @@ type HeaderFetchOutcome =
  */
 async function fetchHeadersWithRetry (
   url: string,
-  headers: Record<string, string>,
   maxAttempts: number,
   headerTimeoutMs: number,
   signal: AbortSignal,
@@ -262,6 +262,8 @@ async function fetchHeadersWithRetry (
     const controller = new AbortController()
     const headerTimer = setTimeout(() => controller.abort(new Error(`No response headers within ${headerTimeoutMs}ms`)), headerTimeoutMs)
     try {
+      // Inside the try: logging in again can fail too, once the token has expired
+      const headers = await authHeadersForAsset(asset)
       const data = await fetch(url, { signal: AbortSignal.any([controller.signal, signal]), headers })
       clearTimeout(headerTimer)
       if (data.ok) return { response: data }

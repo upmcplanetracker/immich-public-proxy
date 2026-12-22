@@ -1,4 +1,4 @@
-import { abortOnClose, Asset, log, maskPath, readableFromWeb, respondToInvalidRequest, SharedLink } from '@ipp/core'
+import { abortOnClose, addNoStoreHeaders, Asset, fetchImmich, ImmichUnavailableError, isImmichTrouble, log, maskPath, readableFromWeb, respondToInvalidRequest, SharedLink } from '@ipp/core'
 import {
   assetFetchUrl,
   authHeadersForAsset,
@@ -71,7 +71,7 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
   const reqHeaders = await authHeadersForAsset(asset)
   let data: globalThis.Response
   try {
-    data = await fetch(url, { headers: { ...fetchHeaders, ...reqHeaders }, signal: upstream })
+    data = await fetchImmich(url, { headers: { ...fetchHeaders, ...reqHeaders }, signal: upstream })
   } catch (e) {
     if (upstream.aborted) return // visitor left before Immich answered
     throw e
@@ -82,9 +82,17 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
   if (data.status === 416 && fetchHeaders.range) {
     await data.body?.cancel()
     const contentRange = data.headers.get('content-range')
+    // The public TTL set earlier would have a CDN answer 416 for the whole video
+    addNoStoreHeaders(res)
     if (contentRange) res.setHeader('Content-Range', contentRange)
     res.status(416).end()
     return
+  }
+
+  // Restarting or overloaded, so not a 404 about this asset
+  if (isImmichTrouble(data.status)) {
+    await data.body?.cancel()
+    throw new ImmichUnavailableError('Immich answered ' + data.status + ' for asset ' + asset.id)
   }
 
   if (data.status < 200 || data.status >= 300) {

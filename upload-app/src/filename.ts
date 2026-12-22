@@ -1,4 +1,4 @@
-import { sanitize } from '@ipp/core'
+import { dropLoneSurrogates, sanitize } from '@ipp/core'
 
 const MAX_FILENAME_LENGTH = 254
 
@@ -42,12 +42,12 @@ export function isUsableSeparator (separator: unknown, prefix: string): separato
  */
 export function uploaderSlug (raw: unknown): string {
   if (typeof raw !== 'string') return ''
-  return raw.normalize('NFC')
+  return dropLoneSurrogates(raw.normalize('NFC')
     .replace(formatCharsRe, '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, MAX_UPLOADER_LENGTH)
+    .slice(0, MAX_UPLOADER_LENGTH))
     .replace(/-+$/, '')
 }
 
@@ -87,7 +87,7 @@ export function uploadFilename (raw: unknown, prefix: string, uploader = '', sep
   const hasPrefix = cleanPrefix !== '' && stem.startsWith(cleanPrefix)
   const wanted = hasPrefix ? '' : cleanPrefix + fieldHeader([uploader], separator)
   const room = MAX_FILENAME_LENGTH - wanted.length - extension.length
-  return wanted + stem.slice(0, Math.max(1, room)) + extension
+  return wanted + dropLoneSurrogates(stem.slice(0, Math.max(1, room))) + extension
 }
 
 /** What a stored filename says about who sent it, from `readUploadFilename`. */

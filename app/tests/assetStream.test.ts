@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { Asset, AssetType, KeyType, loadConfig, SharedLink } from '@ipp/core'
+import { Asset, AssetType, ImmichUnavailableError, KeyType, loadConfig, SharedLink } from '@ipp/core'
 import { Writable } from 'stream'
 import type { Request, Response } from 'express-serve-static-core'
 import { assetBuffer } from '../src/stream/asset'
@@ -53,6 +53,7 @@ class FakeRes extends Writable {
   }
 
   setHeader (name: string, value: string) { this.headers[name.toLowerCase()] = value; return this }
+  set (name: string, value: string) { return this.setHeader(name, value) }
   status (_code: number) { return this }
 
   _write (chunk: Buffer, _enc: string, cb: (error?: Error | null) => void) {
@@ -308,7 +309,14 @@ describe('video range status', () => {
     }))
     expect(res.statusCode).toBe(416)
     expect(res.headers['content-range']).toBe('bytes */10000')
+    // A CDN keeping it would refuse the whole video to everyone
+    expect(res.headers['cache-control']).toContain('no-store')
     expect(res.ended).toBe(true)
+  })
+
+  it('reports Immich being down as unavailable, not as a missing asset', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(play('', new globalThis.Response('starting', { status: 500 }))).rejects.toThrow(ImmichUnavailableError)
   })
 
   it('ignores an unusable Range and streams the whole file', async () => {

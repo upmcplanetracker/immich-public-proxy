@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express-serve-static-core'
 import { getNumericConfigOption } from '../config/access'
 import { addNoStoreHeaders } from '../http'
+import { countMetric } from '../metrics'
 import { addressBucket } from './clientAddress'
 import { FailureLimiter } from './failureLimiter'
 import { log } from './log'
@@ -26,6 +27,7 @@ export function shareLookupWait (req: Request): number {
 export function recordShareMiss (req: Request): void {
   const bucket = addressBucket(req.ip)
   if (misses.fail(bucket)) {
+    countMetric('ipp_lockouts_total', 'unknown_links')
     log.child('share').warn('Too many unknown share links from ' + bucket + '; refusing share lookups from it for up to a minute')
   }
 }

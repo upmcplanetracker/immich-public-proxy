@@ -4,6 +4,7 @@ import { createHash } from 'crypto'
 import { Writable } from 'stream'
 import { once } from 'events'
 import type { Response } from 'express-serve-static-core'
+import { getShareByKey } from '../src/immich'
 import { downloadAssets } from '../src/stream/download'
 
 /*
@@ -263,6 +264,39 @@ describe('downloadAssets', () => {
     expect(res.received).toBeGreaterThan(0)
     expect(res.destroyed).toBe(true)
     expect(res.writableFinished).toBe(false)
+  }, 10_000)
+
+  it('destroys the response when the share password can no longer be checked partway through', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      // The password is only needed for the second file, and Immich is down by then
+      if (url.includes('/shared-links/login')) return new globalThis.Response('starting', { status: 500 })
+      return new globalThis.Response(new Uint8Array(2048), { status: 200 })
+    }))
+    const res = new FakeRes()
+    await downloadAssets(asResponse(res), share, [makeAsset('a1'), { ...makeAsset('a2'), password: 'pw' }])
+    expect(res.received).toBeGreaterThan(0)
+    expect(res.destroyed).toBe(true)
+    expect(res.writableFinished).toBe(false)
+  }, 10_000)
+
+  it('forgets the cached share when Immich no longer has a file, so the next try gets a current list', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let listed = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/shared-links/me')) {
+        listed++
+        return globalThis.Response.json({ key: 'stale', type: 'INDIVIDUAL', expiresAt: null, assets: [{ ...makeAsset('gone'), thumbhash: 'x' }] })
+      }
+      return new globalThis.Response('no such asset', { status: 404 })
+    }))
+    const { link } = await getShareByKey('stale')
+    await getShareByKey('stale')
+    expect(listed).toBe(1)
+    await downloadAssets(asResponse(new FakeRes()), link!, link!.assets)
+    await getShareByKey('stale')
+    expect(listed).toBe(2)
   }, 10_000)
 
   it('destroys the response and stops fetching when a body errors mid-stream', async () => {

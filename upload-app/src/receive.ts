@@ -1,7 +1,6 @@
 import { pipeline, Readable } from 'stream'
 import { Response } from 'express-serve-static-core'
-import dayjs from 'dayjs'
-import { abortOnClose, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
+import { countMetric, finishBeforeExit, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
 import { askName, byteBudget, fieldSeparator, filenamePrefix, maxFileSize, rateLimit } from './config'
 import { uploaderSlug, uploadFilename } from './filename'
 import { ForwardResult, forwardUpload, IncomingUpload } from './forward'
@@ -46,13 +45,22 @@ export function declaredLength (header: string | undefined): number | undefined 
   return header && /^\d+$/.test(header) ? Number(header) : undefined
 }
 
+/** A full ISO 8601 date and time with its zone, as the page sends. */
+const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+/** How far ahead of this server a visitor's clock may be. */
+const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60_000
+
 /**
  * Parse a visitor-supplied timestamp, falling back to now. Only a starting
  * point: Immich replaces it from EXIF when the file carries a better date.
+ *
+ * Without a zone the value would be read in this container's, and a date in
+ * the future would hold the photo at the top of the owner's timeline.
  */
 export function uploadTimestamp (raw: unknown): string {
-  const parsed = typeof raw === 'string' && raw ? dayjs(raw) : undefined
-  return (parsed?.isValid() ? parsed : dayjs()).toISOString()
+  const now = Date.now()
+  const time = typeof raw === 'string' && TIMESTAMP_PATTERN.test(raw) ? Date.parse(raw) : NaN
+  return new Date(time <= now + MAX_CLOCK_AHEAD_MS ? time : now).toISOString()
 }
 
 /** An upload that passed every check, with its share of the byte budget reserved. */
@@ -162,39 +170,60 @@ export function incomingUpload (admitted: Admitted, body: Readable): IncomingUpl
   return { filename, mimeType, fileCreatedAt, fileModifiedAt, body, maxBytes: size }
 }
 
+/** Seconds the page waits before it sends a file again when Immich could not be reached. */
+const UNAVAILABLE_RETRY_SECONDS = 5
+
 /** Answer the visitor with Immich's result, and notify the owner of a stored file. */
 export function finishUpload (res: Response, admitted: Admitted, result: ForwardResult): void {
   if (!result.ok) {
     admitted.release()
+    countMetric('ipp_uploads_total', result.status === 499 ? 'cancelled' : 'failed')
+    if (result.status === 503) countMetric('ipp_immich_unavailable_total')
     // The visitor hung up; there is nobody left to answer
     if (result.status === 499) return
+    if (result.status === 503) res.set('Retry-After', String(UNAVAILABLE_RETRY_SECONDS))
     refuse(res, result.status, result.reason)
     return
   }
 
   const { link, filename, mimeType, uploader } = admitted
   log.info('Stored upload ' + filename + ' (' + (result.bytes / 1048576).toFixed(1) + ' MB) for share ' + (link.slug ? maskKey(link.slug) : link.id) + ' (Immich ' + result.status + ')')
+  countMetric('ipp_uploads_total', result.status)
+  countMetric('ipp_upload_bytes_total', '', result.bytes)
   res.json({ status: result.status })
 
   // After the reply, so a slow webhook never holds up the visitor
-  sendNotification(buildNotification(
+  finishBeforeExit(sendNotification(buildNotification(
     link,
     { name: filename, size: result.bytes, type: mimeType },
     { id: result.id, status: result.status },
     uploader
-  ))
+  )))
 }
 
-/** Build the handler for `POST <share>/upload`: one file as one request body. */
+/**
+ * Build the handler for `POST <share>/upload`: one file as one request body.
+ *
+ * A visitor who leaves partway cancels the upload. One who leaves after the
+ * last byte does not: the file is all here, so Immich gets to store it and the
+ * owner is notified, though nobody is left to answer.
+ */
 export function createUploadReceiver (admit: Admit) {
   return async function receiveUpload (req: RouteRequest, res: Response, link: SharedLink, keyType: KeyType): Promise<void> {
     const admitted = admit(req, res, link, keyType, declaredLength(req.headers['content-length']))
     if (!admitted) return
 
+    const controller = new AbortController()
+    let received = false
+    const cancelUnlessReceived = () => { if (!received && !res.writableFinished) controller.abort() }
+    res.once('close', cancelUnlessReceived)
+    if (res.closed) cancelUnlessReceived()
+
     const body = pipeline(req, createIdleTimeoutStream(BODY_IDLE_MS, BODY_MIN_BYTES_PER_INTERVAL), err => {
+      received = !err
       if (err instanceof IdleTimeoutError) log.warn('Dropped upload ' + admitted.filename + ': too little received in ' + BODY_IDLE_MS / 1000 + ' s')
     })
-    const result = await forwardUpload(admitted.permit, incomingUpload(admitted, body), abortOnClose(res))
+    const result = await finishBeforeExit(forwardUpload(admitted.permit, incomingUpload(admitted, body), controller.signal))
     finishUpload(res, admitted, result)
   }
 }

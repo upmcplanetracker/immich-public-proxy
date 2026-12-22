@@ -34,28 +34,31 @@ Deployment, sharing and development notes. The full list of environment variable
 | `ghcr.io/upmcplanetracker/immich-public-proxy-upload:latest` | Optional visitor upload service |
 
 Built by `.github/workflows/ci.yaml`: one build per image, linux/amd64, pushed to GHCR with the repository's
-`GITHUB_TOKEN`. Pushing commits never builds anything. Only these do:
+`GITHUB_TOKEN`. Pushing commits never publishes anything. Only these do, once the checks below pass:
 
 - **Pushing a `v*` tag** (a release) publishes `X.Y.Z`, `X.Y`, `latest` and `sha-<short>`.
 - **Running it by hand** (Actions tab → Build and publish Docker images → Run workflow) builds the chosen branch as
   `edge` and `sha-<short>`, for testing. `latest` and the version tags are left alone.
 
 **Versions.** This fork has its own version line, starting at 1.0.0. It was forked from upstream 4.2.0, and the two
-are unrelated. The running app reports the release (`1.0.3`), or `<version>-<sha>` for a manual build, in its
+are unrelated. The version is the git tag: the running app reports the release (`1.2.0`), or `<latest release>-<sha>` for a manual build, in its
 startup log. Static files are cache-busted with that version, so every build gets fresh CSS and JS.
 
 To release:
 
 ```sh
-npm run bump -- 1.0.4        # sets all three package.json files + lockfile
-git commit -am "Release 1.0.4" && git push
-git tag v1.0.4 && git push origin v1.0.4
+git switch main && git pull
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
+`package.json` only names the version in local development. To update it, run `npm run bump -- 1.2.0` in a PR.
+
 **Dependabot** (`.github/dependabot.yml`) opens weekly PRs on Mondays for npm, the Docker base image and GitHub
-Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. CI doesn't run on PRs,
-so run `npm ci && npm test` locally (or check out the PR branch) before merging. Merging doesn't build; the update
-ships with your next release tag.
+Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. Merging doesn't publish;
+the update ships with your next release tag.
+
+**Checks** (`.github/workflows/check.yaml`) run on every PR and every push to main: lint, build, unit tests, and a
+build and start of both images.
 
 ## Quick start
 
@@ -127,6 +130,39 @@ Immich API key:
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js          # dry run
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js --apply
 ```
+
+## Restarts and outages
+
+Nothing is stored on disk. What a restart, or Immich being away, does:
+
+| What | On a restart | While Immich is away |
+|---|---|---|
+| Unlocked password-protected shares | Locked again, unless `IPP_SESSION_SECRET` is set (`openssl rand -hex 32`, the same value on both containers) | Stay unlocked |
+| Galleries and photos | Back at once; the first view asks Immich for the list again | HTTP 503 with `Retry-After`, never counted as an unknown link or a wrong password |
+| Zip downloads | Get `IPP_SHUTDOWN_TIMEOUT` to finish, then break visibly | Break visibly; no zip is quietly missing files |
+| Visitor uploads | The page sends the file again by itself for about 30 seconds, then offers Retry. Immich can't resume, so a chunked file starts over | The same |
+| Rate limits and lockouts | Start from zero | Unaffected |
+
+Sending a file twice is safe: Immich recognises it by checksum and keeps one copy.
+
+## Metrics
+
+Set `IPP_METRICS_PORT=9090` and the container also serves Prometheus metrics at `http://<container>:9090/metrics`. The
+metrics have their own port so that the public one can't expose them. Publish it on a LAN address
+(`PublishPort=192.168.1.10:9090:9090`), or let Prometheus reach it over the Podman network and publish nothing. Give
+each container a different host port.
+
+| Metric | Counts |
+|---|---|
+| `ipp_uploads_total{result}` | Uploads by outcome: `created`, `duplicate`, `failed`, `cancelled` |
+| `ipp_upload_bytes_total` | Bytes Immich confirmed |
+| `ipp_upload_notifications_lost_total` | Webhooks given up on |
+| `ipp_immich_unavailable_total` | Requests refused because Immich gave no usable answer |
+| `ipp_immich_up` | 1 or 0: whether Immich answered last time |
+| `ipp_wrong_passwords_total`, `ipp_lockouts_total{limit}` | Wrong passwords, and limits reached |
+
+Labels never carry a share, visitor or file name. Uploads refused before reaching Immich, such as a file over the size
+limit, aren't counted.
 
 ## How sharing works
 

@@ -17,7 +17,7 @@ export interface IncomingUpload {
   fileModifiedAt: string
   /** Raw file bytes, streamed straight through and never buffered. */
   body: Readable
-  /** The declared `Content-Length`; the upload aborts past it. */
+  /** The declared `Content-Length`; the upload aborts past it, or if the body ends before it. */
   maxBytes: number
 }
 
@@ -29,6 +29,9 @@ export const NOT_ACCEPTING_UPLOADS = 'This share does not accept uploads'
 
 /** Thrown by the body generator when an upload runs past `maxBytes`. */
 class UploadTooLargeError extends Error {}
+
+/** Thrown by the body generator when an upload ends before `maxBytes`. */
+class UploadTooShortError extends Error {}
 
 /**
  * Serialise one multipart/form-data body for Immich's `POST /assets`. The
@@ -61,6 +64,8 @@ function multipartBody (boundary: string, upload: IncomingUpload, counter: { byt
       if (counter.bytes > upload.maxBytes) throw new UploadTooLargeError()
       yield chunk
     }
+    // The closing boundary is what makes Immich store the file, so a cut-off one must never get it
+    if (counter.bytes < upload.maxBytes) throw new UploadTooShortError()
     yield Buffer.from(`\r\n--${boundary}--\r\n`)
   }
 
@@ -72,10 +77,14 @@ function multipartBody (boundary: string, upload: IncomingUpload, counter: { byt
  * new asset; 200 is a checksum match with an asset the owner already has,
  * which Immich still adds to the album or link. 400 is Immich refusing the
  * file itself. 401 and 403 mean the share no longer accepts uploads.
+ *
+ * Success needs the asset's id: a proxy or login page in front of Immich can
+ * answer 200 too, and the visitor would be told a lost photo was sent.
  */
 export function replyForImmichStatus (status: number, body?: { id?: string, status?: string } | null): ForwardResult {
   if (status === 200 || status === 201) {
-    return { ok: true, status: body?.status === 'duplicate' ? 'duplicate' : 'created', id: body?.id || '', bytes: 0 }
+    if (typeof body?.id !== 'string' || !body.id) return { ok: false, status: 502, reason: 'Immich did not confirm the upload' }
+    return { ok: true, status: body.status === 'duplicate' ? 'duplicate' : 'created', id: body.id, bytes: 0 }
   }
   if (status === 400) return { ok: false, status: 400, reason: 'Immich would not accept this file' }
   if (status === 401 || status === 403) return { ok: false, status: 403, reason: NOT_ACCEPTING_UPLOADS }
@@ -103,21 +112,24 @@ export async function forwardUpload (permit: UploadPermit, upload: IncomingUploa
         'Content-Type': 'multipart/form-data; boundary=' + boundary,
         ...(await authHeaders(permit.keyType, permit.key, permit.password))
       },
+      redirect: 'manual',
       signal
     }, multipartBody(boundary, upload, counter)))
   } catch (e) {
     // The generator's throw surfaces here as the fetch rejecting
     if (causedBy(e, UploadTooLargeError)) return { ok: false, status: 413, reason: 'File is larger than declared' }
+    if (causedBy(e, UploadTooShortError)) return { ok: false, status: 400, reason: 'The upload was cut off' }
     if (signal.aborted) return { ok: false, status: 499, reason: 'Visitor cancelled the upload' }
     log.warn('Upload to Immich failed for ' + upload.filename + ': ' + describeError(e) + '. ' + connectionHint(e))
-    return { ok: false, status: 502, reason: 'Could not reach Immich' }
+    return { ok: false, status: 503, reason: 'Could not reach Immich' }
   }
 
   const body = await res.json().catch(() => null) as { id?: string, status?: string, message?: string } | null
   const result = replyForImmichStatus(res.status, body)
   if (result.ok) return { ...result, bytes: counter.bytes }
-  log.warn('Immich refused upload ' + upload.filename + ' with status ' + res.status +
-    (body?.message ? ': ' + body.message : ''))
+  log.warn((res.ok ? 'Immich did not confirm upload ' : 'Immich refused upload ') + upload.filename + ' with status ' + res.status +
+    (body?.message ? ': ' + body.message : '') +
+    (res.status >= 300 && res.status < 400 ? ', a redirect; set IMMICH_URL to the address it points at' : ''))
   return result
 }
 

@@ -1,4 +1,4 @@
-import { AlbumType, log as rootLog, SharedLink, title } from '@ipp/core'
+import { AlbumType, countMetric, describeError, log as rootLog, SharedLink, title } from '@ipp/core'
 import { formatSize } from './shared/upload'
 import { notifyConfig } from './config'
 
@@ -57,25 +57,53 @@ export function buildNotification (
   }
 }
 
+/** Pauses before the second and third attempts. */
+const RETRY_DELAYS_MS = [2000, 10_000]
+
 /**
- * Post the notification, if one is configured. Fire and forget: a timeout,
- * no retry, failures logged and swallowed. Only the URL's host is logged,
- * because ntfy topics and Gotify tokens live in the URL.
+ * Post the notification, if one is configured, trying up to three times when
+ * the receiver is down, slow or busy. Failures are logged and swallowed. Only
+ * the URL's host is logged, because ntfy topics and Gotify tokens live in the
+ * URL. A receiver that timed out after taking the message gets it again;
+ * `data.asset.id` tells the two apart.
  */
 export async function sendNotification (notification: UploadNotification): Promise<void> {
   const config = notifyConfig()
   if (!config) return
-  try {
-    const res = await fetch(config.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...config.headers },
-      body: JSON.stringify(notification),
-      signal: AbortSignal.timeout(config.timeoutMs)
-    })
-    if (!res.ok) log.warn('Upload notification to ' + hostOf(config.url) + ' answered ' + res.status)
-    else log.debug('Upload notification sent to ' + hostOf(config.url))
-  } catch (e) {
-    log.warn('Upload notification to ' + hostOf(config.url) + ' failed', e)
+  const target = 'Upload notification to ' + hostOf(config.url)
+  for (let attempt = 0; ; attempt++) {
+    let problem: string
+    try {
+      const res = await fetch(config.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...config.headers },
+        body: JSON.stringify(notification),
+        // Followed, a 301 or 302 turns the POST into a GET: an empty message that looks delivered
+        redirect: 'manual',
+        signal: AbortSignal.timeout(config.timeoutMs)
+      })
+      await res.body?.cancel()
+      if (res.ok) {
+        log.debug(target + ' sent')
+        return
+      }
+      problem = ' answered ' + res.status
+      if (res.status >= 300 && res.status < 400) problem += ', a redirect; set IPP_UPLOAD_NOTIFY_URL to the address it points at'
+      if (res.status < 500 && res.status !== 408 && res.status !== 429) {
+        countMetric('ipp_upload_notifications_lost_total')
+        log.warn(target + problem)
+        return
+      }
+    } catch (e) {
+      problem = ' failed: ' + describeError(e)
+    }
+    if (attempt >= RETRY_DELAYS_MS.length) {
+      countMetric('ipp_upload_notifications_lost_total')
+      log.warn(target + problem + '. Giving up on ' + notification.data.file.name)
+      return
+    }
+    log.debug(target + problem + '. Trying again')
+    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]))
   }
 }
 

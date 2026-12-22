@@ -15,6 +15,8 @@
   call site means we don't bake validation rules into a generic cache.
 */
 
+import { monotonicNow } from './clock'
+
 interface Entry<V> {
   value: V
   expiresAt: number
@@ -42,7 +44,7 @@ export class TtlLruCache<V> {
   get (key: string): V | undefined {
     const entry = this.entries.get(key)
     if (!entry) return undefined
-    if (entry.expiresAt <= Date.now()) {
+    if (entry.expiresAt <= monotonicNow()) {
       this.entries.delete(key)
       return undefined
     }
@@ -60,7 +62,7 @@ export class TtlLruCache<V> {
    */
   set (key: string, value: V): void {
     const ttlMs = typeof this.ttlMs === 'function' ? this.ttlMs() : this.ttlMs
-    this.entries.set(key, { value, expiresAt: Date.now() + ttlMs })
+    this.entries.set(key, { value, expiresAt: monotonicNow() + ttlMs })
     if (this.entries.size > this.max) {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined && oldest !== key) this.entries.delete(oldest)
@@ -94,9 +96,8 @@ export function cachedPromise<T> (
 
   const promise = factory()
   cache.set(key, promise)
-  promise.then(
-    (value) => { if (!isValid(value)) cache.delete(key) },
-    () => { cache.delete(key) }
-  )
+  // Only this promise's own entry: one slower than the TTL may have been replaced
+  const evict = () => { if (cache.get(key) === promise) cache.delete(key) }
+  promise.then((value) => { if (!isValid(value)) evict() }, evict)
   return promise
 }

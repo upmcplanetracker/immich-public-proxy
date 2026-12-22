@@ -3,6 +3,7 @@ import express from 'express'
 import type { Server } from 'http'
 import type { AddressInfo } from 'net'
 import { asyncHandler } from '../src/http'
+import { ImmichUnavailableError } from '../src/immich/client'
 import { errorHandler } from '../src/invalidRequest'
 
 /*
@@ -36,6 +37,9 @@ describe('asyncHandler + errorHandler', () => {
       res.write('partial')
       throw new Error('upstream died mid-response')
     }))
+    app.get('/unavailable', asyncHandler(async () => {
+      throw new ImmichUnavailableError('Could not reach Immich')
+    }))
     app.use(errorHandler)
 
     await new Promise<void>(resolve => {
@@ -61,6 +65,14 @@ describe('asyncHandler + errorHandler', () => {
     expect(res.headers.get('cache-control')).toContain('no-store')
   })
 
+  it('answers 503 with Retry-After, not 404, when Immich is unavailable', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const res = await fetch(base + '/unavailable')
+    expect(res.status).toBe(503)
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(res.headers.get('cache-control')).toContain('no-store')
+  })
+
   it('keeps serving other requests after a route has thrown', async () => {
     await fetch(base + '/boom')
     const res = await fetch(base + '/ok')
@@ -75,12 +87,9 @@ describe('asyncHandler + errorHandler', () => {
     expect(body).not.toContain('headers')
   })
 
-  it('ends the response when the error hits after headers were sent', async () => {
-    const res = await fetch(base + '/mid-stream')
-    // Status was already committed before the throw; the handler can only
-    // end the stream, not rewrite it to a 404.
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe('partial')
+  it('breaks the connection when the error hits after headers were sent, so a partial body never looks whole', async () => {
+    // Headers and body may arrive together, so either step can be the one that fails
+    await expect(fetch(base + '/mid-stream').then(res => res.text())).rejects.toThrow()
     // And the server is still alive afterwards
     const ok = await fetch(base + '/ok')
     expect(ok.status).toBe(200)

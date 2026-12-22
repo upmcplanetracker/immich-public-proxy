@@ -7,6 +7,13 @@ describe('replyForImmichStatus', () => {
     expect(replyForImmichStatus(200, { id: 'a1', status: 'duplicate' })).toMatchObject({ ok: true, status: 'duplicate', id: 'a1' })
   })
 
+  it('is not a success without an asset id: a proxy or login page can answer 200 too', () => {
+    for (const body of [null, undefined, {}, { id: '' }, { status: 'created' }]) {
+      expect(replyForImmichStatus(200, body)).toMatchObject({ ok: false, status: 502 })
+      expect(replyForImmichStatus(201, body)).toMatchObject({ ok: false, status: 502 })
+    }
+  })
+
   it('passes Immich refusing the file through as 400', () => {
     expect(replyForImmichStatus(400)).toMatchObject({ ok: false, status: 400 })
   })

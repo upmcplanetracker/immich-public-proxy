@@ -11,9 +11,12 @@ import {
   buildUrl,
   cachedPromise,
   copyUnlock,
+  fetchImmich,
+  fetchImmichJson,
   fetchSharedLink,
   getConfigOption,
   getNumericConfigOption,
+  ImmichUnavailableError,
   invalidPasswordResponse,
   isKey,
   log as rootLog,
@@ -23,7 +26,6 @@ import {
   renderPage,
   recordShareMiss,
   refuseShareLookup,
-  request,
   respondToInvalidRequest,
   shareLookupWait,
   TtlLruCache
@@ -178,14 +180,28 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
  * hits skip both the `/shared-links/me` and the timeline round trips.
  * Negative results (`valid: false`) and rejections are dropped from the
  * cache immediately so a transient Immich blip doesn't poison the cache.
+ * Rejects with `ImmichUnavailableError` when Immich gave no usable answer.
  */
 export function getShareByKey (key: string, password?: string, keyType: KeyType = KeyType.key): Promise<SharedLinkResult> {
-  const cacheKey = `${keyType}:${key}:${password ?? ''}`
+  const cacheKey = shareCacheKey(key, keyType, password)
   // A `{ valid: false }` result is a truthy object, so the default eviction
   // rule wouldn't drop it - key off `.valid` explicitly. A password-required
   // result isn't kept either: it is keyed by a password Immich refused, so
   // keeping it only fills the cache with wrong guesses.
   return cachedPromise(shareCache, cacheKey, () => fetchShareByKey(key, password, keyType), (result) => !!result?.valid && !result.passwordRequired)
+}
+
+function shareCacheKey (key: string, keyType: KeyType, password?: string): string {
+  return `${keyType}:${key}:${password ?? ''}`
+}
+
+/**
+ * Forget the cached share that `asset` came from. For a zip that failed on a
+ * file Immich no longer has: the visitor's next try then gets a current list,
+ * not the same failure until `IPP_SHARE_CACHE_TIME` runs out.
+ */
+export function forgetShareOf (asset: Asset): void {
+  shareCache.delete(shareCacheKey(asset.key, asset.keyType, asset.password))
 }
 
 /**
@@ -214,22 +230,9 @@ async function fetchShareByKey (key: string, password?: string, keyType: KeyType
         valid: false
       }
     }
-    const albumAssets = await fetchAlbumAssets(link.album.id, keyType, key, await authHeaders(keyType, key, password))
-    if (albumAssets === null) {
-      // Enumeration failed upstream. Return invalid (not cached) rather
-      // than caching an empty album for the next 120s on a transient blip.
-      return {
-        valid: false
-      }
-    }
-    link.assets = albumAssets
+    link.assets = await fetchAlbumAssets(link.album.id, keyType, key, await authHeaders(keyType, key, password))
   }
 
-  if (!Array.isArray(link.assets)) {
-    // Defensive guard: the returned album should always(?) populate this array
-    log.warn('Share ' + maskKey(key) + ' returned no assets array (type ' + link.type + ')')
-    link.assets = []
-  }
   // Drop trashed and locked assets, and any Immich hasn't finished processing
   link.assets = servableAssets(link.assets)
   // Populate the shared assets with the public key/password
@@ -281,14 +284,33 @@ export function localDateTimeFromOffset (fileCreatedAt?: string, offsetHours?: n
   // as SERVER-LOCAL time, which would skew every date by the server's UTC
   // offset (e.g. 12h early on a UTC+12 host) - pin it to UTC explicitly.
   const utc = /(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(fileCreatedAt) ? fileCreatedAt : fileCreatedAt + 'Z'
-  const ms = Date.parse(utc)
-  if (isNaN(ms)) return undefined
-  return new Date(ms + (offsetHours || 0) * 3600_000).toISOString()
+  const local = new Date(Date.parse(utc) + (Number(offsetHours) || 0) * 3600_000)
+  // Out of range counts too: toISOString would throw, and one bad date must not cost the album
+  return isNaN(local.getTime()) ? undefined : local.toISOString()
+}
+
+/** Columns the gallery cannot do without: no `thumbhash` hides every photo, no `isImage` makes each one a video. */
+const REQUIRED_COLUMNS: Array<keyof TimelineBucketAssets> = ['id', 'isImage', 'thumbhash']
+const OPTIONAL_COLUMNS: Array<keyof TimelineBucketAssets> =
+  ['ratio', 'isTrashed', 'fileCreatedAt', 'localOffsetHours', 'livePhotoVideoId', 'visibility']
+
+/**
+ * Whether a `/timeline/bucket` body has the columns IPP reads, all of one
+ * length. A misaligned column would pair a photo with another one's trashed or
+ * locked flag, so the bucket is refused rather than guessed at.
+ */
+function isUsableBucket (body: unknown): body is TimelineBucketAssets {
+  if (!body || typeof body !== 'object') return false
+  const columns = body as Record<string, unknown>
+  if (!REQUIRED_COLUMNS.every(name => Array.isArray(columns[name]))) return false
+  const count = (columns.id as unknown[]).length
+  return [...REQUIRED_COLUMNS, ...OPTIONAL_COLUMNS]
+    .every(name => columns[name] == null || (Array.isArray(columns[name]) && columns[name].length === count))
 }
 
 function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
   const assets: Asset[] = []
-  const count = bucket?.id?.length || 0
+  const count = bucket.id.length
   for (let i = 0; i < count; i++) {
     const { width, height } = ratioToDimensions(bucket.ratio?.[i])
     const fileCreatedAt = bucket.fileCreatedAt?.[i]
@@ -334,42 +356,49 @@ export function utcBucketKey (timeBucket: string): string {
  * a columnar shape. Request volume is `1 + N_buckets`, not `N_assets`, so it
  * scales flat with album size (a 5000-image album is ~a dozen calls).
  *
- * All-or-nothing: returns `null` if the bucket list or any bucket fetch fails
- * (so the caller can treat it as an invalid, uncached result rather than a
- * partial/empty album). Returns an empty array only for a genuinely empty
- * album. Never throws - a rejection here would surface as an unhandled
- * rejection and take the process down.
+ * All-or-nothing: rejects with `ImmichUnavailableError` if the bucket list or
+ * any bucket fetch fails, so a partial or empty album is never shown or cached.
+ * Returns an empty array only for a genuinely empty album.
  */
-async function fetchAlbumAssets (albumId: string, keyType: KeyType, key: string, headers: Record<string, string>): Promise<Asset[] | null> {
-  try {
-    const bucketsRes = await fetch(buildUrl(apiUrl() + '/timeline/buckets', {
-      albumId,
-      [keyType]: key
-    }), { headers })
-    if (!bucketsRes.ok) {
-      log.warn('Failed to list timeline buckets for album ' + albumId + ' (status ' + bucketsRes.status + ')')
-      return null
-    }
-    const buckets = await bucketsRes.json() as TimelineBucket[]
-    const perBucket = await Promise.all((buckets || []).map(async (bucket) => {
-      const res = await fetch(buildUrl(apiUrl() + '/timeline/bucket', {
+async function fetchAlbumAssets (albumId: string, keyType: KeyType, key: string, headers: Record<string, string>): Promise<Asset[]> {
+  const buckets = await fetchTimeline('/timeline/buckets', { albumId, [keyType]: key }, headers)
+  if (!Array.isArray(buckets)) throw new ImmichUnavailableError('Unexpected timeline bucket list for album ' + albumId)
+
+  const perBucket: Asset[][] = new Array(buckets.length)
+  let next = 0
+  // A few at a time: an album spanning decades has hundreds of months
+  const worker = async () => {
+    while (next < buckets.length) {
+      const index = next++
+      const { timeBucket, count } = buckets[index] as TimelineBucket
+      const body = await fetchTimeline('/timeline/bucket', {
         albumId,
-        timeBucket: utcBucketKey(bucket.timeBucket),
+        timeBucket: utcBucketKey(String(timeBucket)),
         [keyType]: key
-      }), { headers })
-      if (!res.ok) {
-        log.warn('Failed to fetch timeline bucket ' + bucket.timeBucket + ' for album ' + albumId + ' (status ' + res.status + ')')
-        return null
+      }, headers)
+      if (!isUsableBucket(body)) throw new ImmichUnavailableError('Unexpected timeline bucket ' + timeBucket + ' for album ' + albumId)
+      perBucket[index] = timelineBucketToAssets(body)
+      if (perBucket[index].length < count) {
+        // Usually a photo removed between the two calls; every time, photos are missing from the gallery
+        log.warn('Timeline bucket ' + timeBucket + ' of album ' + albumId + ' has ' + perBucket[index].length + ' of ' + count + ' items')
       }
-      return timelineBucketToAssets(await res.json() as TimelineBucketAssets)
-    }))
-    // If any bucket failed, treat the whole enumeration as failed.
-    if (perBucket.some(b => b === null)) return null
-    return (perBucket as Asset[][]).flat()
-  } catch (e) {
-    log.error('Error enumerating album ' + albumId + ' via timeline', e)
-    return null
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(TIMELINE_CONCURRENCY, buckets.length) }, worker))
+  return perBucket.flat()
+}
+
+/** Timeline buckets requested from Immich at once, per album. */
+const TIMELINE_CONCURRENCY = 8
+
+/** One timeline API call; any answer but a 200 with JSON rejects. */
+async function fetchTimeline (path: string, params: Record<string, string>, headers: Record<string, string>): Promise<unknown> {
+  const { status, body } = await fetchImmichJson(buildUrl(apiUrl() + path, params), { headers })
+  if (status !== 200 || body === undefined) {
+    log.warn('Failed to fetch ' + path + ' for album ' + params.albumId + ' (status ' + status + ')')
+    throw new ImmichUnavailableError('Immich answered ' + status + ' for ' + path)
+  }
+  return body
 }
 
 /**
@@ -381,10 +410,14 @@ async function fetchAlbumAssets (albumId: string, keyType: KeyType, key: string,
 export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
   const cacheKey = `${asset.keyType}:${asset.key}:${asset.id}`
   return cachedPromise(assetDetailCache, cacheKey, async () => {
-    const headers = await authHeadersForAsset(asset)
-    const res = await fetch(assetFetchUrl(asset, ''), { headers })
-    if (!res.ok) return undefined
-    return await res.json() as Asset
+    try {
+      const { status, body } = await fetchImmichJson(assetFetchUrl(asset, ''), { headers: await authHeadersForAsset(asset) })
+      if (status === 200 && body && typeof body === 'object') return body as Asset
+      log.warn('No detail for asset ' + asset.id + ' (Immich answered ' + status + ')')
+    } catch (e) {
+      log.warn('No detail for asset ' + asset.id, e)
+    }
+    return undefined
   })
 }
 
@@ -393,14 +426,15 @@ export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
  * when Immich can't serve it, so one missing video doesn't break the share #119
  */
 export async function getVideoContentType (asset: Asset): Promise<string | undefined> {
-  const headers = await authHeadersForAsset(asset)
-  const data = await request(buildUrl('/assets/' + encodeURIComponent(asset.id) + '/video/playback', {
-    [asset.keyType]: asset.key
-  }), { headers })
-  if (!(data instanceof globalThis.Response)) return undefined
-  // Only the header is needed; an unread body keeps the whole video download open
-  await data.body?.cancel()
-  return data.headers.get('Content-Type') || undefined
+  try {
+    const res = await fetchImmich(assetFetchUrl(asset, '/video/playback'), { headers: await authHeadersForAsset(asset) }, 10_000)
+    // Only the header is needed; an unread body keeps the whole video download open
+    await res.body?.cancel()
+    return (res.ok && res.headers.get('Content-Type')) || undefined
+  } catch (e) {
+    log.warn('No content type for video ' + asset.id, e)
+    return undefined
+  }
 }
 
 /**

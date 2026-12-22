@@ -1,9 +1,9 @@
-import crypto from 'crypto'
 import cookieSession from 'cookie-session'
 import { NextFunction, Request, Response } from 'express-serve-static-core'
-import { decrypt, encrypt } from './encrypt'
+import { decrypt, encrypt, sessionKey } from './encrypt'
 import { isKey } from './immich/client'
 import { fetchSharedLink, slugLinksDisabled } from './immich/share'
+import { countMetric } from './metrics'
 import { KeyType } from './types'
 import { log } from './utils/log'
 import { getConfigOption, getNumericConfigOption } from './config/access'
@@ -29,6 +29,12 @@ const UNLOCK_TTL_MS = 60 * 60 * 1000
  */
 export const MAX_UNLOCKS = 12
 
+/**
+ * Longest cookie value to send. Long passwords can pass the browsers' 4 KB
+ * limit with fewer than `MAX_UNLOCKS` entries.
+ */
+const MAX_COOKIE_LENGTH = 4000
+
 /** Longest password the unlock form accepts; anything longer is not a share password. */
 const MAX_PASSWORD_LENGTH = 1024
 
@@ -46,7 +52,8 @@ export interface SessionOptions {
 
 /**
  * Cookie-session middleware holding the encrypted share passwords. The
- * signing secret is random per process, so a restart signs every visitor out.
+ * signing secret is random per process, so a restart signs every visitor out,
+ * unless `IPP_SESSION_SECRET` is set.
  *
  * The cookie is marked `Secure` whenever the request arrived over HTTPS
  * (directly, or per `X-Forwarded-Proto` from a proxy `IPP_TRUST_PROXY`
@@ -58,7 +65,7 @@ export function sessionMiddleware ({ name, path = '/' }: SessionOptions) {
     path,
     httpOnly: true,
     sameSite: 'lax',
-    secret: crypto.randomBytes(32).toString('base64url')
+    secret: sessionKey('cookie ' + name).toString('base64url')
   })
   const secureMode = getConfigOption('ipp.cookieSecure', 'auto')
   return (req: Request, res: Response, next: NextFunction) => {
@@ -123,7 +130,10 @@ function pruneUnlocks (session: Record<string, unknown>) {
     else delete session[name]
   }
   live.sort((a, b) => b[1] - a[1])
-  for (const [name] of live.slice(MAX_UNLOCKS)) delete session[name]
+  for (const [name] of live.splice(MAX_UNLOCKS)) delete session[name]
+  // cookie-session stores the session as base64-encoded JSON
+  const cookieLength = () => Math.ceil(Buffer.byteLength(JSON.stringify(session)) / 3) * 4
+  while (live.length > 1 && cookieLength() > MAX_COOKIE_LENGTH) delete session[live.pop()![0]]
 }
 
 /**
@@ -165,11 +175,14 @@ function recordFailure (req: Request, key: string) {
   const from = req.ip || 'unknown'
   const shareLog = log.child('share')
   shareLog.warn('Invalid password for share ' + maskKey(key) + ' from ' + from)
+  countMetric('ipp_wrong_passwords_total')
   const minutes = getNumericConfigOption('ipp.passwordLockoutMinutes', 15)
   if (visitorFailures.fail(visitorKey(req, key))) {
+    countMetric('ipp_lockouts_total', 'password_visitor')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from ' + addressBucket(req.ip) + '; unlocking refused for ' + minutes + ' min')
   }
   if (shareFailures.fail(key)) {
+    countMetric('ipp_lockouts_total', 'password_share')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from all visitors; unlocking refused for everyone for ' + minutes + ' min')
   }
 }
@@ -220,6 +233,7 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     result = await fetchSharedLink(key, keyType, password)
   } catch (e) {
     log.child('share').error('Could not check a password for share ' + maskKey(key) + ' with Immich', e)
+    countMetric('ipp_immich_unavailable_total')
     res.status(503).send()
     return
   }
