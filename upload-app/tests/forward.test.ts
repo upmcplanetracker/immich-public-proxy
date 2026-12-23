@@ -23,6 +23,10 @@ describe('replyForImmichStatus', () => {
     expect(replyForImmichStatus(403)).toEqual({ ok: false, status: 403, reason: NOT_ACCEPTING_UPLOADS })
   })
 
+  it('says 503, which the page retries, while Immich is restarting or busy', () => {
+    for (const status of [408, 429, 502, 503, 504]) expect(replyForImmichStatus(status)).toMatchObject({ ok: false, status: 503 })
+  })
+
   it('reports anything else as an upstream failure', () => {
     expect(replyForImmichStatus(500)).toMatchObject({ ok: false, status: 502 })
     expect(replyForImmichStatus(413)).toMatchObject({ ok: false, status: 502 })

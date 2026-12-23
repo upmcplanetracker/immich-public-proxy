@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { connectionHint, enforceMinimumImmichVersion, request } from '../src/immich/client'
+import { accessible, connectionHint, enforceMinimumImmichVersion, fetchImmich, isImmichReachable, request } from '../src/immich/client'
 import { setLogLevel } from '../src/utils/log'
 
 // Connection retry, outage logging and the startup wait loop.
@@ -183,5 +183,41 @@ describe('enforceMinimumImmichVersion', () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
     await enforceMinimumImmichVersion()
     expect(exit).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('accessible', () => {
+  const page = (body: string, status = 200) => vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
+
+  it('takes only Immich\'s own pong, so a login page at its address is not healthy', async () => {
+    await resetState()
+    page('{"res":"pong"}')
+    expect(await accessible()).toBe(true)
+    for (const body of ['<html>Sign in</html>', '{}', 'null', '']) {
+      page(body)
+      expect(await accessible(), body).toBe(false)
+      expect(isImmichReachable()).toBe(false)
+    }
+  })
+
+  it('is false, and says so once, for a gateway error or no connection', async () => {
+    await resetState()
+    page('bad gateway', 502)
+    expect(await accessible()).toBe(false)
+    expect(lines.some(l => /Unable to reach Immich.*Immich answered 502/.test(l))).toBe(true)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(refused()))
+    expect(await accessible()).toBe(false)
+  })
+})
+
+describe('reachability', () => {
+  it('is not restored by a proxy answering 502 for an Immich that is down', async () => {
+    await resetState()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('bad gateway', { status: 502 })))
+    const answer = fetchImmich('http://immich.test/api/x')
+    await vi.runAllTimersAsync()
+    expect((await answer).status).toBe(502)
+    expect(isImmichReachable()).toBe(false)
+    expect(lines.some(l => l.includes('reachable again'))).toBe(false)
   })
 })

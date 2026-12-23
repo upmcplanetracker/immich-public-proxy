@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { Asset, AssetType, KeyType, loadConfig, SharedLink } from '@ipp/core'
+import { Asset, AssetType, ImmichUnavailableError, KeyType, loadConfig, SharedLink } from '@ipp/core'
 import { createHash } from 'crypto'
 import { Writable } from 'stream'
 import { once } from 'events'
 import type { Response } from 'express-serve-static-core'
 import { getShareByKey } from '../src/immich'
-import { downloadAssets } from '../src/stream/download'
+import { downloadAssets, entryDate } from '../src/stream/download'
 
 /*
 "Download all" streams each asset from Immich straight into the zip on the
@@ -239,7 +239,7 @@ describe('downloadAssets', () => {
 
   it('answers 404 (not a broken zip) when the first asset fails before anything is sent', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    vi.stubGlobal('fetch', vi.fn(async () => new globalThis.Response('nope', { status: 500 })))
+    vi.stubGlobal('fetch', vi.fn(async () => new globalThis.Response('nope', { status: 404 })))
     const res = new FakeRes()
     await downloadAssets(asResponse(res), share, [makeAsset('a1'), makeAsset('a2')])
     expect(res.statusCode).toBe(404)
@@ -248,6 +248,26 @@ describe('downloadAssets', () => {
     expect(res.received).toBe(0)
     expect(res.headers['Content-Type']).toBeUndefined()
     expect(res.headers['Cache-Control']).toContain('no-store')
+  }, 10_000)
+
+  it('reports an outage before anything is sent as Immich being unavailable, not as a missing share', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => new globalThis.Response('restarting', { status: 503 })))
+    const res = new FakeRes()
+    await expect(downloadAssets(asResponse(res), share, [makeAsset('a1')])).rejects.toThrow(ImmichUnavailableError)
+    expect(res.received).toBe(0)
+  }, 10_000)
+
+  it('never zips a login page under a photo\'s name', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const page = () => new globalThis.Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => calls++ ? page() : new globalThis.Response(new Uint8Array(2048))))
+    const res = new FakeRes()
+    await downloadAssets(asResponse(res), share, [makeAsset('a1'), makeAsset('a2')])
+    expect(res.destroyed).toBe(true)
+    expect(res.output.includes('Sign in')).toBe(false)
   }, 10_000)
 
   it('destroys the response when a later asset keeps failing', async () => {
@@ -345,5 +365,18 @@ describe('downloadAssets', () => {
     await downloadAssets(asResponse(res), share, [makeAsset('a1')])
     expect(String(fetchMock.mock.calls[0][0])).toContain('size=preview')
     expect(centralDirectory(res.output)).toEqual([{ name: 'a1.webp', size: 2048 }])
+  })
+})
+
+describe('entryDate', () => {
+  it('is the local capture time, which archiver writes from the UTC fields', () => {
+    expect(entryDate({ ...makeAsset('a'), localDateTime: '2019-07-04T21:30:10.000Z', fileCreatedAt: '2019-07-05T01:30:10.000Z' })?.toISOString()).toBe('2019-07-04T21:30:10.000Z')
+    expect(entryDate({ ...makeAsset('a'), fileCreatedAt: '2019-07-05T01:30:10.000Z' })?.toISOString()).toBe('2019-07-05T01:30:10.000Z')
+  })
+
+  it('is left to the archiver when there is none, or none a zip can hold', () => {
+    for (const localDateTime of [undefined, 'nonsense', '1970-01-01T00:00:00.000Z', '2150-01-01T00:00:00.000Z']) {
+      expect(entryDate({ ...makeAsset('a'), localDateTime })).toBeUndefined()
+    }
   })
 })

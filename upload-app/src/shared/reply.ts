@@ -58,6 +58,8 @@ export function readReply (status: number, retryAfter: string | null, text: stri
   const own = typeof reason === 'string' && reason ? reason : undefined
 
   if (status === 429) return { outcome: 'retry', waitMs }
+  // Our side gave up on a stalled connection
+  if (status === 408) return { outcome: 'retry', waitMs }
   // The service or Immich is restarting. A 502 with our own reason is Immich rejecting the file, which costs a full upload to repeat
   if (status === 503 || status === 504 || (status === 502 && !own)) return { outcome: 'retry', waitMs }
   if (status === 404 && expected === 'chunk') return { outcome: 'gone' }

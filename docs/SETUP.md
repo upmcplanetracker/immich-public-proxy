@@ -33,7 +33,7 @@ Deployment, sharing and development notes. The full list of environment variable
 | `ghcr.io/upmcplanetracker/immich-public-proxy:latest` | The proxy (gallery, downloads, password pages) |
 | `ghcr.io/upmcplanetracker/immich-public-proxy-upload:latest` | Optional visitor upload service |
 
-Built by `.github/workflows/ci.yaml`: one build per image, linux/amd64, pushed to GHCR with the repository's
+Built by `.github/workflows/ci.yaml`: one build per image, linux/amd64 and linux/arm64, pushed to GHCR with the repository's
 `GITHUB_TOKEN`. Pushing commits never publishes anything. Only these do, once the checks below pass:
 
 - **Pushing a `v*` tag** (a release) publishes `X.Y.Z`, `X.Y`, `latest` and `sha-<short>`.
@@ -139,11 +139,16 @@ Nothing is stored on disk. What a restart, or Immich being away, does:
 |---|---|---|
 | Unlocked password-protected shares | Locked again, unless `IPP_SESSION_SECRET` is set (`openssl rand -hex 32`, the same value on both containers) | Stay unlocked |
 | Galleries and photos | Back at once; the first view asks Immich for the list again | HTTP 503 with `Retry-After`, never counted as an unknown link or a wrong password |
-| Zip downloads | Get `IPP_SHUTDOWN_TIMEOUT` to finish, then break visibly | Break visibly; no zip is quietly missing files |
+| Zip downloads | Get `IPP_SHUTDOWN_TIMEOUT` to finish, then break visibly | HTTP 503 before the zip has started, a visible break after; no zip is quietly missing files |
+| Single photo and video downloads | The same, but the browser's Resume carries on where it stopped | The same |
 | Visitor uploads | The page sends the file again by itself for about 30 seconds, then offers Retry. Immich can't resume, so a chunked file starts over | The same |
 | Rate limits and lockouts | Start from zero | Unaffected |
 
 Sending a file twice is safe: Immich recognises it by checksum and keeps one copy.
+
+The healthcheck fails while Immich is away, or when something else answers at `IMMICH_URL`. That's for monitoring. Don't
+have Podman act on it (`HealthOnFailure=kill` or `restart`): restarting IPP doesn't bring Immich back, and cuts off
+whatever is in progress.
 
 ## Metrics
 

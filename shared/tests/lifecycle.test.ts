@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import express from 'express'
-import { createServer } from 'http'
+import { Agent, createServer, get } from 'http'
 import type { AddressInfo } from 'net'
 import { sessionKey } from '../src/encrypt'
 import { listenPort } from '../src/healthcheck'
-import { listen, runtimeEnvProblems } from '../src/runtime'
+import { listen, publicBaseUrl, runtimeEnvProblems } from '../src/runtime'
 import { backgroundWork, finishBeforeExit } from '../src/utils/background'
 import { sanitize } from '../src/utils/sanitize'
 import { cachedPromise, TtlLruCache } from '../src/utils/ttlLruCache'
@@ -42,6 +42,44 @@ describe('listen', () => {
     })
     taken.close()
   })
+
+  it('on SIGTERM lets a request finish, then closes its kept-alive connection rather than wait for the proxy to', async () => {
+    for (const fn of ['log', 'warn', 'error'] as const) vi.spyOn(console, fn).mockImplementation(() => {})
+    vi.stubEnv('IPP_PORT', '45871')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })))
+    const events = ['uncaughtException', 'unhandledRejection', 'SIGTERM', 'SIGINT'] as const
+    const before = events.map(event => process.listeners(event as never))
+    const exited = new Promise(resolve => {
+      vi.spyOn(process, 'exit').mockImplementation(((code: number) => { resolve(code) }) as never)
+    })
+    const app = express()
+    app.get('/', (_req, res) => { setTimeout(() => res.send('done'), 300) })
+    const server = listen(app, 'Test service')
+    await new Promise(resolve => server.once('listening', resolve))
+    // A proxy in front keeps idle connections for up to two minutes
+    expect(server.keepAliveTimeout).toBeGreaterThan(120_000)
+
+    const agent = new Agent({ keepAlive: true })
+    const body = new Promise<string>((resolve, reject) => {
+      get({ host: '127.0.0.1', port: 45871, agent }, res => {
+        let text = ''
+        res.on('data', part => { text += part }).on('end', () => resolve(text))
+      }).on('error', reject)
+    })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const started = Date.now()
+    process.listeners('SIGTERM').at(-1)!('SIGTERM')
+    expect(await body).toBe('done')
+    expect(await exited).toBe(0)
+    expect(Date.now() - started).toBeLessThan(3000)
+
+    agent.destroy()
+    events.forEach((event, i) => {
+      for (const listener of process.listeners(event as never)) {
+        if (!before[i].includes(listener as never)) process.removeListener(event, listener as never)
+      }
+    })
+  })
 })
 
 describe('environment', () => {
@@ -56,6 +94,15 @@ describe('environment', () => {
     const problems = runtimeEnvProblems({ TZ: 'America/NewYork', IPP_PORT: '99999', PUBLIC_BASE_URL: '"https://x"', IPP_SESSION_SECRET: 'short-one' })
     expect(problems.map(p => p.split(/[= ]/)[0])).toEqual(['IPP_PORT', 'TZ', 'PUBLIC_BASE_URL', 'IPP_SESSION_SECRET'])
     expect(problems.join()).not.toContain('short-one')
+  })
+})
+
+describe('publicBaseUrl', () => {
+  it('drops spaces and trailing slashes, which would double the slash in every link', () => {
+    vi.stubEnv('PUBLIC_BASE_URL', ' https://photos.example.com// ')
+    expect(publicBaseUrl()).toBe('https://photos.example.com')
+    vi.stubEnv('PUBLIC_BASE_URL', '')
+    expect(publicBaseUrl()).toBeUndefined()
   })
 })
 

@@ -23,6 +23,7 @@ describe('parseRange', () => {
 describe('upstreamRange', () => {
   it('caps an open range at one chunk and passes the rest on', () => {
     expect(upstreamRange({ start: 0 })).toBe('bytes=0-' + (VIDEO_CHUNK_BYTES - 1))
+    expect(upstreamRange({ start: 500 }, Infinity)).toBe('bytes=500-')
     expect(upstreamRange({ start: 100, end: 200 })).toBe('bytes=100-200')
     expect(upstreamRange({ suffix: 500 })).toBe('bytes=-500')
   })

@@ -21,6 +21,8 @@ import {
   isKey,
   KeyType,
   listen,
+  log,
+  maskKey,
   maskPath,
   recordShareMiss,
   refuseShareLookup,
@@ -43,7 +45,7 @@ import { buildAssetMetadata } from './gallery/metadata'
 import { assetBuffer } from './stream/asset'
 import { downloadAssets } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
-import { ImageSize } from './types'
+import { ImageSize, IncomingShareRequest } from './types'
 import { canDownload, findMotionPhotoStill, uploadHealthcheck } from './share'
 import { respondToInvalidRequest as ippInvalidRequestHandler } from './invalidRequestHandler'
 import { APP_VERSION, ASSET_VERSION } from './version'
@@ -165,6 +167,15 @@ async function resolveSharedAsset (req: RouteRequest, keyType: KeyType, allowMot
   return { ok: false, status: 404, reason: 'Asset not found in share' }
 }
 
+/** What a request says about the part of the file it wants. */
+function rangeOf (req: RouteRequest): Pick<IncomingShareRequest, 'range' | 'ifRange' | 'mediaElement'> {
+  return {
+    range: req.headers.range || '',
+    ifRange: req.get('if-range'),
+    mediaElement: ['video', 'audio'].includes(req.get('sec-fetch-dest') || '')
+  }
+}
+
 /** The optional `{/:mode}` segment of a share URL: absent, or `download`. */
 const downloadModeParam = paramIn('mode', ['download'], true)
 
@@ -203,7 +214,8 @@ app.get('/:shareType/:key{/:mode}', shareTypeParam, downloadModeParam, decodeCoo
       key: req.params.key,
       keyType,
       mode: req.params.mode,
-      password: req.password
+      password: req.password,
+      ...rangeOf(req)
     }, res)
   }
 }))
@@ -245,6 +257,11 @@ app.post('/:shareType/:key/download', shareTypeParam, decodeCookie, asyncHandler
 
   const requested = new Set(requestedIds.map(String))
   const validAssets = resolved.link.assets.filter(a => requested.has(a.id))
+  if (validAssets.length < requested.size) {
+    // A page left open while the owner took photos out of the share
+    log.child('zip').warn((requested.size - validAssets.length) + ' of ' + requested.size + ' selected files are no longer in share ' +
+      maskKey(req.params.key) + '; the zip goes out without them')
+  }
   if (validAssets.length === 0) {
     respondToInvalidRequest(res, 400, 'No valid assets in selection')
     return
@@ -302,7 +319,7 @@ app.get('/share/:type/:key/:id{/:size}', paramIn('type', ['photo', 'video']), de
   const request = {
     req,
     key: req.params.key,
-    range: req.headers.range || ''
+    ...rangeOf(req)
   }
   await assetBuffer(request, res, asset, req.params.size, resolved.link, req.params.type === 'video')
 }))

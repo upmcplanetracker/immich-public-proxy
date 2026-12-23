@@ -273,17 +273,17 @@ describe('video range status', () => {
     end (...args: unknown[]) { this.ended = true; return super.end(...(args as [])) }
   }
 
-  async function play (range: string, upstream: globalThis.Response) {
+  async function play (range: string, upstream: globalThis.Response, extra: Partial<IncomingShareRequest> = {}, size?: ImageSize) {
     const fetchStub = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      seen = (init?.headers as Record<string, string>)?.range
+      sent = init?.headers as Record<string, string>
       return upstream
     })
-    let seen: string | undefined
+    let sent: Record<string, string> = {}
     vi.stubGlobal('fetch', fetchStub)
     const res = new StatusRes()
-    const request = { req: { method: 'GET' } as Request, key: 'testkey', range }
-    await assetBuffer(request, asResponse(res), video, undefined, shareOf(video), true)
-    return { res, seen }
+    const request = { req: { method: 'GET' } as Request, key: 'testkey', range, ...extra }
+    await assetBuffer(request, asResponse(res), video, size, shareOf(video), !size)
+    return { res, sent, seen: sent.range }
   }
 
   it('sends 206 only when Immich sent a part, and passes a suffix range on', async () => {
@@ -326,5 +326,52 @@ describe('video range status', () => {
     }))
     expect(seen).toBeUndefined()
     expect(res.statusCode).toBe(200)
+  })
+
+  const partial = () => new globalThis.Response(new Uint8Array(10), {
+    status: 206,
+    headers: { 'content-type': 'video/mp4', 'content-range': 'bytes 1000-1009/1010', 'accept-ranges': 'bytes' }
+  })
+
+  it('caps an open range for a media element only, which asks again; a resumed download would end short', async () => {
+    expect((await play('bytes=1000-', partial(), { mediaElement: true })).seen).toBe('bytes=1000-2500999')
+    expect((await play('bytes=1000-', partial())).seen).toBe('bytes=1000-')
+    expect((await play('bytes=1000-', partial(), { mediaElement: true, ifRange: '"v1"' })).seen).toBe('bytes=1000-')
+  })
+
+  it('passes If-Range on, so a part of a changed file is never joined onto the old one', async () => {
+    expect((await play('bytes=1000-', partial(), { ifRange: '"v1"' })).sent['if-range']).toBe('"v1"')
+  })
+
+  it('resumes a download of the original', async () => {
+    const { res, seen } = await play('bytes=1000-', partial(), {}, ImageSize.original)
+    expect(seen).toBe('bytes=1000-')
+    expect(res.statusCode).toBe(206)
+    expect(res.headers['content-range']).toBe('bytes 1000-1009/1010')
+    expect(res.headers['accept-ranges']).toBe('bytes')
+    expect(res.headers['content-disposition']).toContain('attachment')
+  })
+})
+
+describe('what Immich sends back', () => {
+  it('is asked for uncompressed, and a compressed length is never passed on', async () => {
+    const fetchStub = vi.fn(async (_url: unknown, _init?: RequestInit) => new globalThis.Response(new Uint8Array(1000), {
+      headers: { 'content-type': 'image/jpeg', 'content-encoding': 'gzip', 'content-length': '190' }
+    }))
+    vi.stubGlobal('fetch', fetchStub)
+    const res = new FakeRes()
+    await assetBuffer(makeRequest(), asResponse(res), asset, ImageSize.preview, shareOf(asset))
+    expect(fetchStub.mock.calls[0][1]?.headers).toMatchObject({ 'accept-encoding': 'identity' })
+    expect(res.headers['content-length']).toBeUndefined()
+    expect(res.received).toBe(1000)
+  })
+
+  it('is refused when it is a page or JSON, which would be cached as the photo', async () => {
+    for (const type of ['text/html; charset=utf-8', 'application/json']) {
+      vi.stubGlobal('fetch', vi.fn(async () => new globalThis.Response('Sign in', { headers: { 'content-type': type } })))
+      const res = new FakeRes()
+      await expect(assetBuffer(makeRequest(), asResponse(res), asset, ImageSize.preview, shareOf(asset))).rejects.toThrow(ImmichUnavailableError)
+      expect(res.received).toBe(0)
+    }
   })
 })

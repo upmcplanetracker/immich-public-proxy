@@ -10,7 +10,8 @@ import { ImageSize, IncomingShareRequest } from '../types'
 import { attachmentDisposition, enrichFromHeaders, findPositionInShare, getFilename, servedMimeFrom } from '../gallery/filename'
 import { isVideoAsset, resolveDownloadEndpoint, resolveImageEndpoint } from '../gallery/sizing'
 import { pipeline } from 'stream/promises'
-import { parseRange, upstreamRange } from './range'
+import { FILE_REQUEST_HEADERS, isFileResponse } from './immichFile'
+import { parseRange, upstreamRange, VIDEO_CHUNK_BYTES } from './range'
 
 /**
  * Stream an asset from Immich back to the client.
@@ -25,7 +26,7 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
   const upstream = abortOnClose(res)
 
   const headerList = ['content-type', 'content-length', 'last-modified', 'etag']
-  const fetchHeaders: Record<string, string> = {}
+  const fetchHeaders: Record<string, string> = { ...FILE_REQUEST_HEADERS }
   let subpath: string
   let sizeQueryParam: string | undefined
   let attachment: boolean
@@ -39,17 +40,6 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
     attachment = requested === ImageSize.original
     servedSize = ImageSize.original
     res.setHeader('accept-ranges', 'bytes')
-    // Only chunk when the client sent a usable Range header. A browser
-    // <video> element does, so playback still streams in 2.5 MB chunks.
-    // Clients that don't (wget, right-click "Save As", link unfurlers) get
-    // the full file with 200 OK; otherwise they'd save a truncated 2.5 MB
-    // partial response as the whole video. The status (206 / 200 / 416)
-    // follows Immich's answer below, never assumed up front.
-    const range = parseRange(req.range)
-    if (range) {
-      fetchHeaders.range = upstreamRange(range)
-      headerList.push('cache-control', 'content-range')
-    }
   } else {
     // Album "grid" items arrive without originalMimeType. The fullsize tier
     // needs it to pick /original (web formats) vs ?size=fullsize (RAW/HEIF), so
@@ -66,6 +56,23 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
     attachment = endpoint.attachment
     servedSize = endpoint.servedSize
   }
+
+  /*
+    Ranges for playback, and for downloads so that one cut off can be resumed.
+    Without a usable Range header the whole file goes out with 200. The status
+    (206 / 200 / 416) follows Immich's answer below, never assumed up front.
+  */
+  const range = useVideoPlayback || attachment ? parseRange(req.range) : undefined
+  if (range) {
+    // Only a media element comes back for the rest by itself. A download
+    // resuming from `bytes=N-` would keep a short answer as the whole file.
+    fetchHeaders.range = upstreamRange(range, req.mediaElement && !req.ifRange && !attachment ? VIDEO_CHUNK_BYTES : Infinity)
+    // Immich then sends the whole file if it has changed, not a part of the new one to join onto the old
+    if (req.ifRange) fetchHeaders['if-range'] = req.ifRange
+    headerList.push('content-range')
+    if (useVideoPlayback) headerList.push('cache-control')
+  }
+  if (attachment) headerList.push('accept-ranges')
 
   const url = assetFetchUrl(asset, subpath, sizeQueryParam)
   const reqHeaders = await authHeadersForAsset(asset)
@@ -106,6 +113,13 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
       maskPath(new URL(url).pathname) + immichMessage)
     return
   }
+  if (!isFileResponse(data)) {
+    await data.body?.cancel()
+    throw new ImmichUnavailableError('A ' + data.headers.get('content-type') + ' page came back for asset ' + asset.id)
+  }
+  // It was compressed regardless, so its length is not that of the bytes passed on
+  if (data.headers.get('content-encoding')) headerList.splice(headerList.indexOf('content-length'), 1)
+
   // Partial content only when Immich actually sent a part
   if (data.status === 206 && data.headers.get('content-range')) res.status(206)
 

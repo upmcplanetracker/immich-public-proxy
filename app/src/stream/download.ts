@@ -1,7 +1,8 @@
-import { Asset, isImmichTrouble, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
+import { Asset, ImmichUnavailableError, isImmichTrouble, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
 import { assetFetchUrl, authHeadersForAsset, forgetShareOf } from '../immich'
 import { Response } from 'express-serve-static-core'
 import { Archiver, ZipArchive } from 'archiver'
+import { FILE_REQUEST_HEADERS, isFileResponse } from './immichFile'
 import { resolveDownloadEndpoint, ImageEndpoint } from '../gallery/sizing'
 import { AssetPosition, attachmentDisposition, enrichFromHeaders, getFilename, servedMimeFrom, sharePositions, uniqueEntryName } from '../gallery/filename'
 
@@ -41,8 +42,8 @@ type FetchOutcome = FetchedAsset | { failure: Failure } | null
  *
  * Failure handling:
  *   - Headers fail (after retries) before anything has been sent: an
- *     ordinary 404, so the visitor sees an error page rather than an empty
- *     download. The real reason goes to the server log.
+ *     ordinary 404, or 503 while Immich is away, so the visitor sees an error
+ *     page rather than an empty download. The real reason goes to the server log.
  *   - Anything fails once the zip is on the wire: the socket is destroyed
  *     and the visitor gets a visibly broken download. That's deliberate; the
  *     alternative is a zip quietly missing files.
@@ -93,9 +94,11 @@ export async function downloadAssets (res: Response, share: SharedLink, assets: 
     if (fetched === null) break // aborted while waiting on Immich
     if ('failure' in fetched) {
       const { status } = fetched.failure
-      if (status !== undefined && !isImmichTrouble(status)) forgetShareOf(asset)
+      const missing = status !== undefined && !isImmichTrouble(status)
+      if (missing) forgetShareOf(asset)
       if (!piped) {
         archive.abort()
+        if (!missing) throw new ImmichUnavailableError(describeFailure(share, fetched.failure), fetched.failure.error)
         respondToInvalidRequest(res, 404, describeFailure(share, fetched.failure))
         return
       }
@@ -138,13 +141,30 @@ export async function downloadAssets (res: Response, share: SharedLink, assets: 
   log.debug(`Zip download for share ${maskKey(share.key)} finished in ${((Date.now() - started) / 1000).toFixed(1)}s`)
 }
 
-function startZipResponse (res: Response, share: SharedLink, archive: Archiver) {
+/** The headers of a share's zip download. */
+export function setZipHeaders (res: Response, share: SharedLink) {
   res.setHeader('Content-Type', 'application/zip')
   res.setHeader('Content-Disposition', attachmentDisposition((sanitize(title(share)) || 'photos') + '.zip'))
   // Hint to intermediate proxies (Nginx, etc.) not to buffer this response.
   res.setHeader('X-Accel-Buffering', 'no')
   res.setHeader('Cache-Control', 'no-store')
+}
+
+function startZipResponse (res: Response, share: SharedLink, archive: Archiver) {
+  setZipHeaders(res, share)
   archive.pipe(res)
+}
+
+/**
+ * When the photo was taken, for its zip entry; otherwise every unzipped file
+ * is dated now, and one with no EXIF (a screenshot, a video) loses its date.
+ * A zip date has no time zone and archiver writes the UTC fields, which in
+ * `localDateTime` are the photographer's wall clock. Zip years are 1980 to 2107.
+ */
+export function entryDate (asset: Asset): Date | undefined {
+  const date = new Date(asset.localDateTime || asset.fileCreatedAt || NaN)
+  const year = date.getUTCFullYear()
+  return year >= 1980 && year <= 2107 ? date : undefined
 }
 
 /**
@@ -175,7 +195,7 @@ function appendEntry (archive: Archiver, fetched: FetchedAsset, name: string): P
     archive.once('entry', onEntry)
     archive.once('error', onError)
     body.once('error', onError)
-    archive.append(body, { name })
+    archive.append(body, { name, date: entryDate(fetched.asset) })
   })
 }
 
@@ -263,13 +283,13 @@ async function fetchHeadersWithRetry (
     const headerTimer = setTimeout(() => controller.abort(new Error(`No response headers within ${headerTimeoutMs}ms`)), headerTimeoutMs)
     try {
       // Inside the try: logging in again can fail too, once the token has expired
-      const headers = await authHeadersForAsset(asset)
+      const headers = { ...FILE_REQUEST_HEADERS, ...await authHeadersForAsset(asset) }
       const data = await fetch(url, { signal: AbortSignal.any([controller.signal, signal]), headers })
       clearTimeout(headerTimer)
-      if (data.ok) return { response: data }
+      if (data.ok && isFileResponse(data)) return { response: data }
       await data.body?.cancel()
-      lastStatus = data.status
-      lastError = undefined
+      lastStatus = data.ok ? undefined : data.status
+      lastError = data.ok ? new Error('a ' + data.headers.get('content-type') + ' page came back') : undefined
     } catch (e) {
       clearTimeout(headerTimer)
       lastError = e

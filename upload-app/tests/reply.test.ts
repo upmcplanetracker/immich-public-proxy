@@ -26,6 +26,7 @@ describe('readReply', () => {
   it('retries by itself while the service or Immich restarts', () => {
     expect(readReply(502, null, '<html>Bad gateway</html>', 'stored')).toEqual({ outcome: 'retry', waitMs: undefined })
     expect(readReply(503, '5', json({ error: 'Could not reach Immich' }), 'stored')).toEqual({ outcome: 'retry', waitMs: 5000 })
+    expect(readReply(408, null, json({ error: 'The connection was too slow' }), 'stored')).toEqual({ outcome: 'retry', waitMs: undefined })
     expect(readReply(429, '30', json({ error: 'Too many uploads' }), 'stored')).toEqual({ outcome: 'retry', waitMs: 30_000 })
     expect(readReply(429, 'Wed, 21 Oct 2026 07:28:00 GMT', '', 'stored')).toEqual({ outcome: 'retry', waitMs: undefined })
   })

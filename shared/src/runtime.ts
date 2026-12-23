@@ -6,7 +6,7 @@ import { sessionSecretProblem } from './encrypt'
 import { listenPort, portNumber } from './healthcheck'
 import { apiUrl, enforceMinimumImmichVersion, immichUrlProblem } from './immich/client'
 import { startMetrics } from './metrics'
-import { backgroundWork } from './utils/background'
+import { backgroundWork, backgroundWorkCount } from './utils/background'
 import { describeError, getLogLevel, isLevelEnabled, log, startHeartbeat } from './utils/log'
 import { maskPath } from './utils/mask'
 
@@ -41,6 +41,11 @@ export function bootstrap (component: 'ipp' | 'upload', version: string): void {
   for (const problem of runtimeEnvProblems()) log.warn(problem)
   logEffectiveConfig(component)
   running = { component, version }
+}
+
+/** `PUBLIC_BASE_URL` without spaces or trailing slashes, or undefined when unset. A doubled slash is a different path, and no route. */
+export function publicBaseUrl (): string | undefined {
+  return (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '') || undefined
 }
 
 /** Mistakes in the variables the app reads directly, which the option schema does not check. */
@@ -135,6 +140,16 @@ export function accessLog () {
 }
 
 /**
+ * How long an idle connection is kept. Longer than the pools of the proxies
+ * usually in front (Caddy 2 min, cloudflared 90 s, nginx 60 s): with Node's
+ * 5 s, a proxy now and then sends a POST down a connection that is just being
+ * closed, and since it can't know whether that arrived it answers 502.
+ */
+const KEEP_ALIVE_MS = 125_000
+/** How often a stopping server closes connections that have gone idle. */
+const DRAIN_INTERVAL_MS = 100
+
+/**
  * Start listening, check the Immich version, and install crash and shutdown
  * handlers. Returns the server so callers can tune timeouts.
  */
@@ -151,6 +166,8 @@ export function listen (app: Express, label: string): Server {
     startMetrics(running.component, running.version)
     enforceMinimumImmichVersion().catch(e => log.error('Immich version check failed', e))
   })
+
+  server.keepAliveTimeout = KEEP_ALIVE_MS
 
   // Exit non-zero on an uncaught exception, so the container restarts
   process.on('uncaughtException', (err) => {
@@ -175,13 +192,18 @@ export function listen (app: Express, label: string): Server {
     after 10 s unless StopTimeout / stop_grace_period says otherwise).
   */
   let stopping = false
+  server.prependListener('request', (_req, res) => {
+    if (stopping) res.setHeader('Connection', 'close')
+  })
   const shutdown = (signal: string) => {
     if (stopping) return
     stopping = true
     const timeoutMs = Math.max(0, getNumericConfigOption('ipp.shutdownTimeout', 8)) * 1000
     log.info('Received ' + signal + ', shutting down (waiting up to ' + timeoutMs / 1000 + ' s for open requests)')
     const timer = setTimeout(() => {
-      log.warn('Shutdown timeout reached; closing remaining connections')
+      const unfinished = backgroundWorkCount()
+      log.warn('Shutdown timeout reached; closing remaining connections' +
+        (unfinished ? ' and giving up on ' + unfinished + ' unfinished upload(s) or notification(s)' : ''))
       server.closeAllConnections()
       process.exit(0)
     }, timeoutMs)
@@ -192,6 +214,9 @@ export function listen (app: Express, label: string): Server {
       process.exit(0)
     })
     server.closeIdleConnections()
+    // `close` leaves a connection that is busy now open once it goes idle, and a proxy
+    // would go on sending requests down it until the timeout
+    setInterval(() => server.closeIdleConnections(), DRAIN_INTERVAL_MS).unref()
   }
   process.on('SIGTERM', () => shutdown('SIGTERM'))
   process.on('SIGINT', () => shutdown('SIGINT'))

@@ -196,6 +196,7 @@ export async function tagUploads (options: TagOptions): Promise<TagSummary> {
     const tags = await immich<Array<{ id: string, value: string }>>(apiKey, 'PUT', '/tags', {
       tags: names.map(name => parent + '/' + name)
     })
+    if (!Array.isArray(tags)) throw new ImmichError('PUT /tags gave no list of tags')
     for (const tag of tags) tagIds.set(tag.value, tag.id)
   }
 
