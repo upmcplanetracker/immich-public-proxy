@@ -99,6 +99,20 @@ export function paramIn (name: string, allowed: readonly string[], optional = fa
 export const shareTypeParam = paramIn('shareType', ['share', 's'])
 
 /**
+ * The path and query of a `/:shareType/:key{/:mode}` request, for redirecting
+ * back to it. Rebuilt from the route parameters rather than copied from
+ * `originalUrl`, which holds a whole URL, host included, when the request line
+ * does (`POST http://other.example/share/abc`).
+ */
+export function sharePagePath (req: Pick<RouteRequest, 'params' | 'originalUrl'>): string {
+  const { shareType, key, mode } = req.params
+  const query = req.originalUrl.indexOf('?')
+  return (shareType === 's' ? '/s/' : '/share/') + encodeURIComponent(key) +
+    (mode ? '/' + encodeURIComponent(mode) : '') +
+    (query === -1 ? '' : req.originalUrl.slice(query))
+}
+
+/**
  * Escape a literal path for use as an Express 5 route path, whose syntax
  * (path-to-regexp 8) reserves `:`, `*`, `?`, `+`, `!`, `(`, `)`, `[`, `]`,
  * `{`, `}` and `\`. For paths built from configuration, such as the upload

@@ -46,9 +46,10 @@ export function uploaderSlug (raw: unknown): string {
     .replace(formatCharsRe, '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
-    .replace(/^-+|-+$/g, '')
+    // Runs are already single hyphens, so there is at most one at each end
+    .replace(/^-|-$/g, '')
     .slice(0, MAX_UPLOADER_LENGTH))
-    .replace(/-+$/, '')
+    .replace(/-$/, '')
 }
 
 /** The prefix as it appears in a stored filename: sanitised and trimmed. */

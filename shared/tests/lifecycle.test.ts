@@ -142,6 +142,18 @@ describe('sanitize', () => {
     expect(() => encodeURIComponent(name)).not.toThrow()
     expect(sanitize('party 🎉')).toBe('party 🎉')
   })
+
+  it('removes a trailing run of dots and spaces, and only that', () => {
+    expect(sanitize('a. b.. . ')).toBe('a. b')
+    expect(sanitize('a. .', '_')).toBe('a_')
+  })
+
+  it('handles a long run of dots inside a name in linear time', () => {
+    const started = performance.now()
+    sanitize('.'.repeat(200_000) + 'x')
+    // Quadratic matching took over 10 seconds here; linear takes a few milliseconds
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
 })
 
 describe('cachedPromise', () => {

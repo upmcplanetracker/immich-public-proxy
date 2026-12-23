@@ -26,7 +26,7 @@ export function envDefault (option: OptionDef): string {
   return JSON.stringify(value)
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const cell = (text: string) => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 export function renderConfigurationMarkdown (): string {
   const out: string[] = [

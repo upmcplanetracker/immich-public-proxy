@@ -25,7 +25,9 @@ const illegalRe = /[/?<>\\:*|"]/g
 const controlRe = /[\x00-\x1f\x80-\x9f]/g
 const reservedRe = /^\.+$/
 const windowsReservedRe = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
-const windowsTrailingRe = /[. ]+$/
+// The lookbehind starts a match only where a run begins. Without it, a long run
+// that is not at the end is rescanned from every character: quadratic time.
+const windowsTrailingRe = /(?<![. ])[. ]+$/
 
 /**
  * Drop halves of a surrogate pair left on their own, as cutting a string to
