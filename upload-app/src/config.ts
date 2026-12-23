@@ -1,4 +1,4 @@
-import { getConfigOption, getNumericConfigOption } from '@ipp/core'
+import { getConfigOption, getNumericConfigOption, log, publicBaseUrl } from '@ipp/core'
 import { DEFAULT_FIELD_SEPARATOR, isUsableSeparator } from './filename'
 
 const MB = 1024 * 1024
@@ -9,7 +9,7 @@ const MB = 1024 * 1024
  * the two environment blocks in a compose file match.
  */
 export function galleryUrl (): string | undefined {
-  return (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '') || undefined
+  return publicBaseUrl()
 }
 
 /** Largest single file accepted, in bytes, from `ipp.upload.maxFileSize` (MB). */
@@ -53,7 +53,10 @@ export function askName (): boolean {
  */
 export function fieldSeparator (): string {
   const configured = getConfigOption('ipp.upload.fieldSeparator', DEFAULT_FIELD_SEPARATOR)
-  return isUsableSeparator(configured, filenamePrefix()) ? configured : DEFAULT_FIELD_SEPARATOR
+  if (isUsableSeparator(configured, filenamePrefix())) return configured
+  log.child('config').warn('IPP_UPLOAD_FIELD_SEPARATOR=' + JSON.stringify(configured) + ' has to be one character that no name, extension or ' +
+    'IPP_UPLOAD_FILENAME_PREFIX contains. Using "' + DEFAULT_FIELD_SEPARATOR + '".')
+  return DEFAULT_FIELD_SEPARATOR
 }
 
 /** Text shown under the placeholder on the upload page, from `ipp.upload.notice`. Empty hides it. */

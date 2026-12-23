@@ -8,12 +8,13 @@ export class IdleTimeoutError extends Error {}
  * flow through it in any `idleMs` interval. The check is armed when the
  * transform is created, so a body that never starts also times out. With
  * `minBytes` left at 1 this is a plain idle timeout; a higher value is a
- * floor on throughput.
+ * floor on throughput. A full buffer means the reader is the slow side, and
+ * is not held against the sender.
  */
 export function createIdleTimeoutStream (idleMs: number, minBytes = 1): Transform {
   let received = 0
   const check = () => {
-    if (received < minBytes) {
+    if (received < minBytes && transform.readableLength < transform.readableHighWaterMark) {
       transform.destroy(new IdleTimeoutError(`Fewer than ${minBytes} bytes received in ${idleMs}ms`))
     }
     received = 0

@@ -1,7 +1,8 @@
 import { Readable } from 'stream'
 import crypto from 'crypto'
-import { apiUrl, authHeaders, buildUrl, connectionHint, describeError, log as rootLog, streamingRequestInit } from '@ipp/core'
+import { apiUrl, authHeaders, buildUrl, connectionHint, describeError, isGatewayError, log as rootLog, streamingRequestInit } from '@ipp/core'
 import { UploadPermit, assertPermit } from './gate'
+import { IdleTimeoutError } from './idleTimeoutStream'
 
 const log = rootLog.child('upload')
 
@@ -26,6 +27,8 @@ export type ForwardResult =
   | { ok: false, status: number, reason: string }
 
 export const NOT_ACCEPTING_UPLOADS = 'This share does not accept uploads'
+
+const UNREACHABLE: ForwardResult = { ok: false, status: 503, reason: 'Could not reach Immich' }
 
 /** Thrown by the body generator when an upload runs past `maxBytes`. */
 class UploadTooLargeError extends Error {}
@@ -76,7 +79,8 @@ function multipartBody (boundary: string, upload: IncomingUpload, counter: { byt
  * Map Immich's answer to an upload onto the reply the visitor gets. 201 is a
  * new asset; 200 is a checksum match with an asset the owner already has,
  * which Immich still adds to the album or link. 400 is Immich refusing the
- * file itself. 401 and 403 mean the share no longer accepts uploads.
+ * file itself. 401 and 403 mean the share no longer accepts uploads. Immich
+ * restarting or busy is a 503, which the page retries by itself.
  *
  * Success needs the asset's id: a proxy or login page in front of Immich can
  * answer 200 too, and the visitor would be told a lost photo was sent.
@@ -88,6 +92,7 @@ export function replyForImmichStatus (status: number, body?: { id?: string, stat
   }
   if (status === 400) return { ok: false, status: 400, reason: 'Immich would not accept this file' }
   if (status === 401 || status === 403) return { ok: false, status: 403, reason: NOT_ACCEPTING_UPLOADS }
+  if (isGatewayError(status) || status === 408 || status === 429) return UNREACHABLE
   return { ok: false, status: 502, reason: 'Immich rejected the upload' }
 }
 
@@ -120,17 +125,37 @@ export async function forwardUpload (permit: UploadPermit, upload: IncomingUploa
     if (causedBy(e, UploadTooLargeError)) return { ok: false, status: 413, reason: 'File is larger than declared' }
     if (causedBy(e, UploadTooShortError)) return { ok: false, status: 400, reason: 'The upload was cut off' }
     if (signal.aborted) return { ok: false, status: 499, reason: 'Visitor cancelled the upload' }
+    // The visitor's connection, not Immich's; `receive.ts` has logged it
+    if (causedBy(e, IdleTimeoutError)) return { ok: false, status: 408, reason: 'The connection was too slow' }
     log.warn('Upload to Immich failed for ' + upload.filename + ': ' + describeError(e) + '. ' + connectionHint(e))
-    return { ok: false, status: 503, reason: 'Could not reach Immich' }
+    return UNREACHABLE
   }
 
-  const body = await res.json().catch(() => null) as { id?: string, status?: string, message?: string } | null
+  let text: string
+  try {
+    text = await res.text()
+  } catch (e) {
+    // Immich may have stored the file; sending it again gets a clear answer, as it recognises the checksum
+    log.warn('Lost the answer from Immich for upload ' + upload.filename + ' (status ' + res.status + '): ' + describeError(e))
+    return UNREACHABLE
+  }
+  const body = parseAnswer(text)
   const result = replyForImmichStatus(res.status, body)
   if (result.ok) return { ...result, bytes: counter.bytes }
   log.warn((res.ok ? 'Immich did not confirm upload ' : 'Immich refused upload ') + upload.filename + ' with status ' + res.status +
     (body?.message ? ': ' + body.message : '') +
     (res.status >= 300 && res.status < 400 ? ', a redirect; set IMMICH_URL to the address it points at' : ''))
   return result
+}
+
+/** Immich's answer as an object, or null for anything else. */
+function parseAnswer (text: string): { id?: string, status?: string, message?: string } | null {
+  try {
+    const body = JSON.parse(text)
+    return body && typeof body === 'object' ? body : null
+  } catch {
+    return null
+  }
 }
 
 /** Walk the `cause` chain: fetch wraps the body generator's error. */

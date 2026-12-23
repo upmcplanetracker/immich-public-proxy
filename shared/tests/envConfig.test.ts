@@ -199,3 +199,34 @@ describe('values damaged by systemd Environment= word splitting', () => {
     expect(warn).toHaveBeenCalled()
   })
 })
+
+describe('service addresses', () => {
+  it('refuses a webhook URL that fetch cannot send to, without logging it', () => {
+    const lines: string[] = []
+    const warn = vi.spyOn(console, 'warn').mockImplementation((l: string) => { lines.push(l) })
+    for (const url of ['https://user:hunter2@ntfy.test/topic', 'ntfy.test/hunter2', 'ftp://ntfy.test/hunter2']) {
+      loadConfig({ env: { IPP_UPLOAD_NOTIFY_URL: url } })
+      expect(getConfigOption('ipp.upload.notifyUrl')).toBe('')
+    }
+    expect(lines).toHaveLength(3)
+    expect(lines.join()).toContain('IPP_UPLOAD_NOTIFY_HEADERS')
+    expect(lines.join()).not.toContain('hunter2')
+    loadConfig({ env: { IPP_UPLOAD_NOTIFY_URL: 'https://ntfy.test/topic' } })
+    expect(getConfigOption('ipp.upload.notifyUrl')).toBe('https://ntfy.test/topic')
+    warn.mockRestore()
+  })
+
+  it('warns about an upload address that would hide the button', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const url of ['upload', '//evil.test', 'photos.test/upload']) {
+      loadConfig({ env: { IPP_UPLOAD_URL: url } })
+      expect(getConfigOption('ipp.uploadUrl')).toBe('/upload')
+    }
+    expect(warn).toHaveBeenCalledTimes(3)
+    for (const url of ['', '/send', 'https://upload.test']) {
+      loadConfig({ env: { IPP_UPLOAD_URL: url } })
+      expect(getConfigOption('ipp.uploadUrl')).toBe(url)
+    }
+    warn.mockRestore()
+  })
+})

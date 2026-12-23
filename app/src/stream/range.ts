@@ -34,9 +34,11 @@ export function parseRange (header: string | undefined): ByteRange | undefined {
 
 /**
  * The `Range` header to send Immich for `range`. An open-ended range is
- * capped at `chunkBytes`; a suffix range is passed on unchanged.
+ * capped at `chunkBytes`, or left open when that is `Infinity`; a suffix range
+ * is passed on unchanged.
  */
 export function upstreamRange (range: ByteRange, chunkBytes = VIDEO_CHUNK_BYTES): string {
   if ('suffix' in range) return 'bytes=-' + range.suffix
-  return 'bytes=' + range.start + '-' + (range.end ?? range.start + chunkBytes - 1)
+  const end = range.end ?? range.start + chunkBytes - 1
+  return 'bytes=' + range.start + '-' + (Number.isFinite(end) ? end : '')
 }

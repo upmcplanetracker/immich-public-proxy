@@ -1,4 +1,4 @@
-import { AssetType, getConfigOption, getNumericConfigOption, renderPage, SharedLink, title, toString } from '@ipp/core'
+import { AssetType, getConfigOption, getNumericConfigOption, publicBaseUrl, renderPage, SharedLink, title, toString } from '@ipp/core'
 import {
   getVideoContentType,
   photoUrl,
@@ -22,9 +22,9 @@ import { displayDimensions, metadataGroupActive, pickExif } from './exif'
  * @param [openItem] - Immediately open the lightbox to the Nth item when the gallery loads
  */
 export async function gallery (res: Response, share: SharedLink, openItem?: number) {
-  // publicBaseUrl is used for the og:image, which requires a fully qualified URL.
+  // Used for the og:image, which requires a fully qualified URL.
   // You can specify this in your docker-compose file via the PUBLIC_BASE_URL env var.
-  const publicBaseUrl = process.env.PUBLIC_BASE_URL || (res.req.protocol + '://' + res.req.headers.host)
+  const baseUrl = publicBaseUrl() || (res.req.protocol + '://' + res.req.headers.host)
 
   // `share.assets` is already in display order, date grouping included
   // (see gallery/order.ts), so no sort happens here.
@@ -128,7 +128,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
     items,
     title: title(share),
     description: getConfigOption('ipp.gallery.showDescription', false) ? description(share) : '',
-    publicBaseUrl: toString(publicBaseUrl),
+    publicBaseUrl: toString(baseUrl),
     path: '/share/' + share.key,
     showDownloadZip: downloadAllowed && !!getConfigOption('ipp.gallery.showDownloadZip', true),
     showTitle: !!getConfigOption('ipp.gallery.showTitle', true),

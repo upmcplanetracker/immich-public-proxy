@@ -65,4 +65,19 @@ describe('createIdleTimeoutStream', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('does not blame the sender while the reader is not taking anything', async () => {
+    vi.useFakeTimers()
+    const stream = createIdleTimeoutStream(1000, 100)
+    let error: Error | undefined
+    stream.on('error', e => { error = e })
+    // Nobody reads: Immich has stopped taking the body, so the sender is made to wait
+    while (stream.write(Buffer.alloc(16 * 1024))) { /* fill it */ }
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(error).toBeUndefined()
+    // Once it is read again, a sender that stays silent is dropped as before
+    stream.resume()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(error).toBeInstanceOf(IdleTimeoutError)
+  })
 })

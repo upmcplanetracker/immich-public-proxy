@@ -45,6 +45,10 @@ export interface IncomingShareRequest {
   mode?: string;
   size?: ImageSize;
   range?: string;
+  /** The `If-Range` header: serve `range` only while the file is still this version. */
+  ifRange?: string;
+  /** The request comes from a `<video>` or `<audio>` element, which asks for the next part itself. */
+  mediaElement?: boolean;
 }
 
 export enum DownloadAll {

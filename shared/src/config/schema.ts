@@ -131,6 +131,26 @@ function headerProblem (name: string, value: string): string | undefined {
   return undefined
 }
 
+/**
+ * The notification webhook. A URL `fetch` refuses would lose every message,
+ * and the refusal quotes the whole URL, login included, into the log.
+ */
+function parseWebhookUrl (raw: string): ParseResult {
+  if (raw === '') return { ok: true, value: '' }
+  const url = URL.canParse(raw) ? new URL(raw) : undefined
+  if (!url || !/^https?:$/.test(url.protocol)) return { ok: false, error: 'expected an http(s) URL' }
+  if (url.username || url.password) {
+    return { ok: false, error: 'a URL cannot carry a login; send it as an Authorization header in IPP_UPLOAD_NOTIFY_HEADERS' }
+  }
+  return { ok: true, value: raw }
+}
+
+/** The upload service's base: a path on this host, an absolute http(s) URL, or empty for no button. */
+function parseUploadUrl (raw: string): ParseResult {
+  if (raw === '' || /^\/[^/\\]/.test(raw) || (/^https?:\/\//i.test(raw) && URL.canParse(raw))) return { ok: true, value: raw }
+  return { ok: false, error: 'expected a path such as /upload, an http(s) URL, or empty' }
+}
+
 /** `groupByDate` keeps upstream's mixed type: false | true (= month) | 'month' | 'day'. */
 function parseGroupByDate (raw: string): ParseResult {
   const value = raw.toLowerCase()
@@ -260,7 +280,9 @@ export const OPTIONS: readonly OptionDef[] = [
   bool('ipp.motionPhotos', true, 'Show motion photos (Live Photos): thumbnail indicator and a play toggle in the lightbox.'),
   bool('ipp.showHomePage', true, 'Show the IPP shield page at / and /share.'),
   bool('ipp.allowSlugLinks', true, 'Serve shares that have a custom Immich URL at /s/<slug> as well as /share/<key>.', 'both'),
-  str('ipp.uploadUrl', '/upload', 'Where the upload service is served: a path on this host or an absolute http(s) URL. Empty hides the "Add photos" button.'),
+  option('ipp.uploadUrl', '/upload', 'path | <http(s) URL> | empty', parseUploadUrl, {
+    app: 'ipp', description: 'Where the upload service is served: a path on this host or an absolute http(s) URL. Empty hides the "Add photos" button.'
+  }),
   num('ipp.shareCacheTime', 120, 'Seconds a share\'s photo list is cached in memory before asking Immich again.', { min: 1 }),
   option('ipp.customInvalidResponse', false, 'false | <status code> | drop | <http(s) URL>', parseInvalidResponse, {
     app: 'both',
@@ -341,7 +363,9 @@ export const OPTIONS: readonly OptionDef[] = [
   str('ipp.upload.notice', 'Uploaded photos may not appear in the gallery immediately.', 'Text shown below the upload area. Empty hides it.', undefined, 'upload'),
   bool('ipp.upload.askName', true, 'Show the optional "Your name" field; the name goes into the stored filename.', 'upload'),
   str('ipp.upload.fieldSeparator', ',', 'Single character that ends each visitor field in a stored filename.', undefined, 'upload'),
-  { ...str('ipp.upload.notifyUrl', '', 'URL that receives a JSON POST per stored file. Empty = off.', undefined, 'upload'), secret: true },
+  option('ipp.upload.notifyUrl', '', 'http(s) URL | empty', parseWebhookUrl, {
+    app: 'upload', secret: true, description: 'URL that receives a JSON POST per stored file. Empty = off. A login goes in IPP_UPLOAD_NOTIFY_HEADERS, not in the URL.'
+  }),
   headers('ipp.upload.notifyHeaders', {}, 'Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}.', 'upload', true),
   num('ipp.upload.notifyTimeout', 10000, 'Milliseconds to wait for the notification URL, on each of up to 3 attempts.', { integer: true, min: 1, max: 600_000 }, 'upload')
 ]

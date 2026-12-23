@@ -34,7 +34,7 @@ import { ImageSize, IncomingShareRequest, TimelineBucket, TimelineBucketAssets }
 import { canDownload, servableAssets } from './share'
 import { displayOrder } from './gallery/order'
 import { assetBuffer } from './stream/asset'
-import { downloadAll } from './stream/download'
+import { downloadAll, setZipHeaders } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
 
 import { gallery } from './gallery/builder'
@@ -145,6 +145,12 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
   // Everything is ok - output the shared link data
 
   if (req.mode === 'download' && canDownload(link)) {
+    if (req.req.method === 'HEAD') {
+      // Node drops the body of a HEAD, so building the zip would read the whole share from Immich for nothing
+      setZipHeaders(res, link)
+      res.end()
+      return
+    }
     // Download all assets as a zip file
     await withDownloadSlot(req.req, res, () => downloadAll(res, link))
   } else if (link.assets.length === 1) {
@@ -370,7 +376,7 @@ async function fetchAlbumAssets (albumId: string, keyType: KeyType, key: string,
   const worker = async () => {
     while (next < buckets.length) {
       const index = next++
-      const { timeBucket, count } = buckets[index] as TimelineBucket
+      const { timeBucket, count } = (buckets[index] ?? {}) as TimelineBucket
       const body = await fetchTimeline('/timeline/bucket', {
         albumId,
         timeBucket: utcBucketKey(String(timeBucket)),

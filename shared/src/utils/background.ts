@@ -13,6 +13,11 @@ export function finishBeforeExit<T> (work: Promise<T>): Promise<T> {
   return work
 }
 
+/** How many of those have yet to settle. */
+export function backgroundWorkCount (): number {
+  return pending.size
+}
+
 /** Resolves once everything passed to `finishBeforeExit` has settled, including work added meanwhile. */
 export async function backgroundWork (): Promise<void> {
   while (pending.size) await Promise.allSettled([...pending])

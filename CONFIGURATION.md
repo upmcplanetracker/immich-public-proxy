@@ -34,7 +34,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_MOTION_PHOTOS` | `true` | true \| false | IPP | Show motion photos (Live Photos): thumbnail indicator and a play toggle in the lightbox. |
 | `IPP_SHOW_HOME_PAGE` | `true` | true \| false | IPP | Show the IPP shield page at / and /share. |
 | `IPP_ALLOW_SLUG_LINKS` | `true` | true \| false | Both | Serve shares that have a custom Immich URL at /s/&lt;slug&gt; as well as /share/&lt;key&gt;. |
-| `IPP_UPLOAD_URL` | `/upload` | text | IPP | Where the upload service is served: a path on this host or an absolute http(s) URL. Empty hides the "Add photos" button. |
+| `IPP_UPLOAD_URL` | `/upload` | path \| &lt;http(s) URL&gt; \| empty | IPP | Where the upload service is served: a path on this host or an absolute http(s) URL. Empty hides the "Add photos" button. |
 | `IPP_SHARE_CACHE_TIME` | `120` | number &gt;= 1 | IPP | Seconds a share's photo list is cached in memory before asking Immich again. |
 | `IPP_CUSTOM_INVALID_RESPONSE` | `false` | false \| &lt;status code&gt; \| drop \| &lt;http(s) URL&gt; | Both | Response for invalid requests: false = 404, a status code, drop = close the connection, or a URL to redirect to. |
 | `IPP_RESPONSE_HEADERS` | `{"Cache-Control":"public, max-age=86400"}` | JSON object | Both | Headers sent with photos, videos and static files. |
@@ -115,7 +115,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_UPLOAD_NOTICE` | `Uploaded photos may not appear in the gallery immediately.` | text | Upload | Text shown below the upload area. Empty hides it. |
 | `IPP_UPLOAD_ASK_NAME` | `true` | true \| false | Upload | Show the optional "Your name" field; the name goes into the stored filename. |
 | `IPP_UPLOAD_FIELD_SEPARATOR` | `,` | text | Upload | Single character that ends each visitor field in a stored filename. |
-| `IPP_UPLOAD_NOTIFY_URL` | *(empty)* | text | Upload | URL that receives a JSON POST per stored file. Empty = off. |
+| `IPP_UPLOAD_NOTIFY_URL` | *(empty)* | http(s) URL \| empty | Upload | URL that receives a JSON POST per stored file. Empty = off. A login goes in IPP_UPLOAD_NOTIFY_HEADERS, not in the URL. |
 | `IPP_UPLOAD_NOTIFY_HEADERS` | `{}` | JSON object | Upload | Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}. |
 | `IPP_UPLOAD_NOTIFY_TIMEOUT` | `10000` | whole number &gt;= 1, &lt;= 600000 | Upload | Milliseconds to wait for the notification URL, on each of up to 3 attempts. |
 

@@ -6,6 +6,7 @@ import { KeyType, setLogLevel } from '@ipp/core'
 import { createChunkedUploads } from '../src/chunked'
 import { forwardUpload } from '../src/forward'
 import { authoriseUpload } from '../src/gate'
+import { IdleTimeoutError } from '../src/idleTimeoutStream'
 import { sendNotification, UploadNotification } from '../src/notify'
 import { Admitted, createUploadAdmission, createUploadReceiver } from '../src/receive'
 import { resetConfig, setConfig, share } from './helpers'
@@ -134,6 +135,27 @@ describe('forwardUpload', () => {
       })
       expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 502 })
     }
+  })
+
+  it('says 503 when the answer is cut off: the file may be stored, and sending it again settles that', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await fakeImmich(res => {
+      res.writeHead(201, { 'Content-Type': 'application/json', 'Content-Length': 500 })
+      res.write('{"id":')
+      setTimeout(() => res.destroy(), 20)
+    })
+    expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 503 })
+  })
+
+  it('does not take a visitor who stalled for Immich being away', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await fakeImmich(created)
+    async function * stalled () {
+      yield Buffer.alloc(10, 'x')
+      throw new IdleTimeoutError('too little')
+    }
+    expect(await forwardUpload(permit, file(stalled(), 100), new AbortController().signal)).toMatchObject({ ok: false, status: 408 })
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('says 503 when Immich cannot be reached, which the page retries', async () => {

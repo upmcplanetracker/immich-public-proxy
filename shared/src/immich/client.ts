@@ -132,7 +132,9 @@ export async function request (endpoint: string, init?: RequestInit, opts: Reque
       noteUnreachable(e)
       return
     }
-    noteReachable(attempt + 1)
+    // A proxy in front of Immich answering for it is not Immich answering
+    if (isGatewayError(res.status)) noteUnreachable(new Error('Immich answered ' + res.status))
+    else noteReachable(attempt + 1)
     log.trace(method + ' ' + path + ' -> ' + res.status)
     if (res.status === 200) {
       const contentType = res.headers.get('Content-Type') || ''
@@ -151,7 +153,7 @@ export async function request (endpoint: string, init?: RequestInit, opts: Reque
 }
 
 /** Statuses a proxy in front of Immich sends while Immich restarts. */
-const isGatewayError = (status: number) => status === 502 || status === 503 || status === 504
+export const isGatewayError = (status: number) => status === 502 || status === 503 || status === 504
 
 /** Whether a status says Immich is in trouble or busy, rather than answering the question. */
 export function isImmichTrouble (status: number): boolean {
@@ -178,7 +180,8 @@ export async function fetchImmich (url: string, init: RequestInit = {}, timeoutM
       if (attempt < retries && isGatewayError(res.status)) {
         await res.body?.cancel().catch(() => {})
       } else {
-        noteReachable(attempt + 1)
+        if (isGatewayError(res.status)) noteUnreachable(new Error('Immich answered ' + res.status))
+        else noteReachable(attempt + 1)
         return res
       }
     } catch (e) {
@@ -283,12 +286,32 @@ export function getKeyTypeFromShare (shareType: string) {
  * Reachability ping for the `/share/healthcheck` route.
  *
  * Capped at 3 s so a slow Immich fails the healthcheck instead of hanging it.
- * The compose healthcheck gives curl 4 s inside Docker's 5 s timeout; a check
- * that overruns gets killed and leaves a zombie curl behind (GitHub #66).
+ * `healthcheck.ts` gives the app 4 s inside Docker's 5 s timeout.
+ *
+ * Only Immich's own `pong` passes: a proxy or login page at that address can
+ * answer 200 to anything, and no photo would load behind a green healthcheck.
  */
-export async function accessible () {
-  // The catch covers a timeout during the body read, which request() does not
-  return !!(await request('/server/ping', { signal: AbortSignal.timeout(3000) }, { retries: 0 }).catch(() => null))
+export async function accessible (): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl() + '/server/ping', { signal: AbortSignal.timeout(3000) })
+    const body = await res.text()
+    if (res.status === 200 && isPong(body)) {
+      noteReachable()
+      return true
+    }
+    noteUnreachable(new Error(res.status === 200 ? 'something other than Immich answered /server/ping' : 'Immich answered ' + res.status))
+  } catch (e) {
+    noteUnreachable(e)
+  }
+  return false
+}
+
+function isPong (body: string): boolean {
+  try {
+    return JSON.parse(body)?.res === 'pong'
+  } catch {
+    return false
+  }
 }
 
 // Minimum Immich server version IPP is compatible with
