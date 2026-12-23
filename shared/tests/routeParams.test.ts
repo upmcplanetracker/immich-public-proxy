@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import express from 'express'
 import { AddressInfo } from 'net'
-import { escapeRoutePath, paramIn, shareTypeParam } from '../src/http'
+import { escapeRoutePath, paramIn, sharePagePath, shareTypeParam } from '../src/http'
 
 /**
  * Run `fn` against a throwaway Express app on a random port, then close it.
@@ -29,7 +29,7 @@ async function get (url: string): Promise<{ status: number, body: string }> {
 describe('paramIn', () => {
   it('lets an allowed value through and skips the route for any other', async () => {
     await withApp(app => {
-      app.get('/:shareType/:key', shareTypeParam, (req, res) => { res.send(`${req.params.shareType}:${req.params.key}`) })
+      app.get('/:shareType/:key', shareTypeParam, (req, res) => { res.set('Content-Type', 'text/plain').send(`${req.params.shareType}:${req.params.key}`) })
     }, async base => {
       expect(await get(`${base}/share/abc`)).toEqual({ status: 200, body: 'share:abc' })
       expect(await get(`${base}/s/my-slug`)).toEqual({ status: 200, body: 's:my-slug' })
@@ -39,8 +39,8 @@ describe('paramIn', () => {
 
   it('treats an absent optional segment as allowed only when optional is set', async () => {
     await withApp(app => {
-      app.get('/opt/:key{/:mode}', paramIn('mode', ['download'], true), (req, res) => { res.send(req.params.mode ?? 'view') })
-      app.get('/req/:key{/:mode}', paramIn('mode', ['download']), (req, res) => { res.send(req.params.mode ?? 'view') })
+      app.get('/opt/:key{/:mode}', paramIn('mode', ['download'], true), (req, res) => { res.set('Content-Type', 'text/plain').send(req.params.mode ?? 'view') })
+      app.get('/req/:key{/:mode}', paramIn('mode', ['download']), (req, res) => { res.set('Content-Type', 'text/plain').send(req.params.mode ?? 'view') })
     }, async base => {
       expect(await get(`${base}/opt/abc`)).toEqual({ status: 200, body: 'view' })
       expect(await get(`${base}/opt/abc/download`)).toEqual({ status: 200, body: 'download' })
@@ -57,6 +57,19 @@ describe('paramIn', () => {
     }, async base => {
       expect(await get(`${base}/other/abc`)).toEqual({ status: 200, body: 'other' })
     })
+  })
+})
+
+describe('sharePagePath', () => {
+  it('keeps the share form, mode and query', () => {
+    expect(sharePagePath({ params: { shareType: 'share', key: 'abc' }, originalUrl: '/share/abc' })).toBe('/share/abc')
+    expect(sharePagePath({ params: { shareType: 's', key: 'my slug', mode: 'download' }, originalUrl: '/s/my%20slug/download?a=1&b=?' }))
+      .toBe('/s/my%20slug/download?a=1&b=?')
+  })
+
+  it('never leaves this site, whatever the request line or key holds', () => {
+    expect(sharePagePath({ params: { shareType: 'share', key: 'abc' }, originalUrl: 'http://other.example/share/abc?x=1' })).toBe('/share/abc?x=1')
+    expect(sharePagePath({ params: { shareType: 'share', key: '/other.example' }, originalUrl: '/share/%2Fother.example' })).toBe('/share/%2Fother.example')
   })
 })
 

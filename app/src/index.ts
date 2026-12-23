@@ -36,6 +36,7 @@ import {
   sessionMiddleware,
   setInvalidRequestHandler,
   SharedLink,
+  sharePagePath,
   shareTypeParam,
   slugLinksDisabled,
   unlockHandler
@@ -276,7 +277,7 @@ app.post('/:shareType/:key/download', shareTypeParam, decodeCookie, asyncHandler
   See https://github.com/alangrainger/immich-public-proxy/pull/205
 */
 app.post('/:shareType/:key{/:mode}', shareTypeParam, downloadModeParam, (req, res) => {
-  res.redirect(303, req.originalUrl)
+  res.redirect(303, sharePagePath(req))
 })
 
 /*
