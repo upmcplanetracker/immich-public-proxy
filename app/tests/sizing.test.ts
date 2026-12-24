@@ -176,8 +176,8 @@ describe('download endpoint', () => {
   })
 
   it('keeps animated image downloads on /original unless Immich refuses that', () => {
+    cfg['ipp.maxDownloadQuality'] = 'preview'
     expect(resolveDownloadEndpoint(gif, true).subpath).toBe('/original')
     expect(resolveDownloadEndpoint(gif, false).sizeQueryParam).toBe('preview')
-  })
   })
 })
