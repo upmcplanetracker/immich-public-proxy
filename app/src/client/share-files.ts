@@ -9,7 +9,7 @@ export interface ShareLimits {
   maxFiles: number
   maxBytes: number
   /** Whether the browser shares this kind of file */
-  accepts: (name: string) => boolean
+  accepts: (name: string, type: string) => boolean
 }
 
 export interface ShareHooks {
@@ -54,7 +54,7 @@ export class ShareRun {
       const file = await load(item, limits, this.controller.signal).catch(() => null)
       if (this.cancelled) return
       this.loaded++
-      if (!file || file.size > limits.maxBytes || !limits.accepts(file.name)) {
+      if (!file || file.size > limits.maxBytes || !limits.accepts(file.name, file.type)) {
         this.leftOut.push(item)
       } else if (this.batch.reduce((sum, entry) => sum + entry.file.size, file.size) > limits.maxBytes) {
         this.held = { item, file }
@@ -111,8 +111,13 @@ export class ShareRun {
   }
 }
 
-/** Types Chromium's share service takes. It refuses the whole call over any other, HEIC and RAW included. */
-const CHROMIUM_TYPES = /\.(bmp|gif|jfif|jpe?g|png|tiff?|webp|m4v|mp4|mpe?g|ogv|webm)$/i
+/*
+  The photo and video types Chromium's share service takes (share_service_impl.cc).
+  It checks the name and the type, and refuses the whole call over one file that
+  fails either. HEIC, RAW and MOV are not among them, nor is M4V under the type Immich sends.
+*/
+const CHROMIUM_NAMES = /\.(avif|bmp|gif|jfif|jpe?g|png|tiff?|webp|mp4|mpe?g|ogv|webm)$/i
+const CHROMIUM_TYPES = /^(image\/(avif|bmp|gif|jpeg|png|tiff|webp)|video\/(mp4|mpeg|ogg|webm))$/i
 
 /**
  * Chromium refuses more than 10 files or 50 MB (share_service_impl.h). Safari
@@ -120,7 +125,7 @@ const CHROMIUM_TYPES = /\.(bmp|gif|jfif|jpe?g|png|tiff?|webp|m4v|mp4|mpe?g|ogv|w
  */
 export function shareLimits (chromium: boolean): ShareLimits {
   return chromium
-    ? { maxFiles: 10, maxBytes: 50 * 1024 * 1024, accepts: name => CHROMIUM_TYPES.test(name) }
+    ? { maxFiles: 10, maxBytes: 50 * 1024 * 1024, accepts: (name, type) => CHROMIUM_NAMES.test(name) && CHROMIUM_TYPES.test(type) }
     : { maxFiles: 50, maxBytes: 200 * 1024 * 1024, accepts: () => true }
 }
 
@@ -134,16 +139,16 @@ export function attachmentName (header: string | null): string | undefined {
 /** Fetch an item's download as a File, named as the server names it. */
 export async function loadShareFile (item: GalleryItem, limits: ShareLimits, signal: AbortSignal): Promise<File> {
   if (!item.downloadUrl) throw new Error('No download for this item')
-  const controller = new AbortController()
-  const res = await fetch(item.downloadUrl, { signal: AbortSignal.any([signal, controller.signal]) })
+  const res = await fetch(item.downloadUrl, { signal })
+  const type = (res.headers.get('content-type') || '').split(';')[0].trim()
   const name = attachmentName(res.headers.get('content-disposition'))
   // Anything but an attachment is an error page. Files that can't be shared are not worth loading.
-  if (!res.ok || !name || !limits.accepts(name) || Number(res.headers.get('content-length')) > limits.maxBytes) {
-    controller.abort()
+  if (!res.ok || !name || !limits.accepts(name, type) || Number(res.headers.get('content-length')) > limits.maxBytes) {
+    await res.body?.cancel()
     throw new Error('Not a file that can be shared')
   }
   const blob = await res.blob()
-  return new File([blob], name, { type: blob.type })
+  return new File([blob], name, { type })
 }
 
 /** A phone or tablet whose browser can pass files to the share sheet. */

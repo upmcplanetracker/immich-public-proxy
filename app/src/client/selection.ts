@@ -163,7 +163,7 @@ function shareSelected () {
       updateSelectionUI()
       if (leftOut.length > 0) {
         window.alert(leftOut.length + (leftOut.length === 1 ? ' file' : ' files') +
-          ' could not be shared from this browser. Still selected, so you can use a download button instead.')
+          ' could not be shared. Still selected: try a download button, or reload the page.')
       }
     }
   })

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachmentDisposition } from '../src/gallery/filename'
-import { attachmentName, ShareHooks, shareLimits, ShareRun } from '../src/client/share-files'
+import { attachmentName, loadShareFile, ShareHooks, shareLimits, ShareRun } from '../src/client/share-files'
 import type { GalleryItem } from '../src/shared/types'
 
 /*
@@ -104,9 +104,38 @@ describe('share helpers', () => {
     expect(attachmentName(null)).toBeUndefined()
   })
 
-  it('holds back HEIC only where Chromium would refuse it', () => {
-    expect(shareLimits(true).accepts('a.HEIC')).toBe(false)
-    expect(shareLimits(true).accepts('a.JPG')).toBe(true)
-    expect(shareLimits(false).accepts('a.HEIC')).toBe(true)
+  it('holds back only what Chromium would refuse, by name or by type', () => {
+    const chromium = shareLimits(true)
+    expect(chromium.accepts('a.JPG', 'image/jpeg')).toBe(true)
+    expect(chromium.accepts('a.HEIC', 'image/heic')).toBe(false)
+    expect(chromium.accepts('a.mov', 'video/quicktime')).toBe(false)
+    expect(chromium.accepts('a.m4v', 'video/x-m4v')).toBe(false)
+    expect(chromium.accepts('a.jpg', 'application/octet-stream')).toBe(false)
+    expect(shareLimits(false).accepts('a.HEIC', 'image/heic')).toBe(true)
+  })
+})
+
+describe('loadShareFile', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+  const load = (res: Response) => {
+    vi.stubGlobal('fetch', async () => res)
+    // iOS before 17.4 has no AbortSignal.any
+    vi.stubGlobal('AbortSignal', {})
+    return loadShareFile(item('a'), { ...shareLimits(true), maxBytes: 10 }, new AbortController().signal)
+  }
+  const disposition = { 'content-disposition': attachmentDisposition('a.jpg'), 'content-type': 'image/jpeg' }
+
+  it('names and types the file as the server does', async () => {
+    const file = await load(new Response('photo', { headers: disposition }))
+    expect([file.name, file.type, file.size]).toEqual(['a.jpg', 'image/jpeg', 5])
+  })
+
+  it('refuses a page sent in place of the file', async () => {
+    await expect(load(new Response('<html>', { headers: { 'content-type': 'text/html' } }))).rejects.toThrow()
+  })
+
+  it('refuses a file over the size limit without reading it', async () => {
+    const res = new Response('photo', { headers: { ...disposition, 'content-length': '11' } })
+    await expect(load(res)).rejects.toThrow()
   })
 })
