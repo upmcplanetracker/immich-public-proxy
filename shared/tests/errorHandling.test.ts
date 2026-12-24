@@ -40,6 +40,7 @@ describe('asyncHandler + errorHandler', () => {
     app.get('/unavailable', asyncHandler(async () => {
       throw new ImmichUnavailableError('Could not reach Immich')
     }))
+    app.get('/param/:key', (_req, res) => { res.send('ok') })
     app.use(errorHandler)
 
     await new Promise<void>(resolve => {
@@ -71,6 +72,15 @@ describe('asyncHandler + errorHandler', () => {
     expect(res.status).toBe(503)
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0)
     expect(res.headers.get('cache-control')).toContain('no-store')
+  })
+
+  it('answers a URL that cannot be decoded with 400 and no ERROR line', async () => {
+    const error = vi.mocked(console.error)
+    error.mockClear()
+    const res = await fetch(base + '/param/%ff')
+    expect(res.status).toBe(400)
+    expect(await res.text()).toBe('')
+    expect(error).not.toHaveBeenCalled()
   })
 
   it('keeps serving other requests after a route has thrown', async () => {

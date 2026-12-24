@@ -27,7 +27,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 
 | Variable | Default | Accepts | App | Description |
 |---|---|---|---|---|
-| `IPP_ALLOW_DOWNLOAD` | `0` | 0 \| 1 \| 2 | IPP | Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share's Immich "Allow download" setting, 2 = always. |
+| `IPP_ALLOW_DOWNLOAD` | `0` | 0 \| 1 \| 2 | IPP | Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share's Immich "Allow download" setting, 2 = always. With 2, a share whose Immich setting is off gives previews, as Immich refuses the originals. |
 | `IPP_MAX_DOWNLOAD_QUALITY` | `original` | preview \| fullsize \| original | IPP | Highest quality served for downloads (download button and zip). |
 | `IPP_DOWNLOADED_FILENAME` | `2` | 0 \| 1 \| 2 | IPP | Downloaded file names: 0 = original filename, 1 = Immich asset ID, 2 = anonymous share prefix + position. |
 | `IPP_MAX_ZOOM_QUALITY` | `preview` | preview \| fullsize | IPP | Highest quality the lightbox loads when zooming past fit-to-screen. |

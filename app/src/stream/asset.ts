@@ -50,7 +50,7 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
     }
     const endpoint = requested === ImageSize.original
       ? resolveDownloadEndpoint(asset, share.allowDownload !== false)
-      : resolveImageEndpoint(requested, asset)
+      : resolveImageEndpoint(requested, asset, share.allowDownload !== false)
     subpath = endpoint.subpath
     sizeQueryParam = endpoint.sizeQueryParam
     attachment = endpoint.attachment

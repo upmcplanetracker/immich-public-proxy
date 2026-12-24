@@ -24,8 +24,9 @@ export interface ImageEndpoint {
  *   listed because Immich doesn't expose a distinct MIME type for them - they
  *   share `image/png` / `image/webp` with their static counterparts.
  *
- * Used by display sizing and by downloads that Immich can serve from the
- * original endpoint. IPP-forced video downloads have their own playback
+ * Used by downloads and, for a GIF, by display. A video is displayed by the
+ * `/share/video/` route instead, so an image request for one gets its poster:
+ * the original would be a download by another name, metadata included. IPP-forced video downloads have their own playback
  * fallback in `resolveDownloadEndpoint`.
  */
 export function requiresOriginal (asset: Asset): boolean {
@@ -115,21 +116,28 @@ function ceiling (requested: ImageSize): ImageSize {
  * preview/fullsize/thumbnail are for display. This is what lets a gif served
  * from `/original` for inline display stay inline, while a gif *download* from
  * the same endpoint gets the attachment header.
+ *
+ * `immichAllowsOriginal` is the share's own download toggle in Immich.
  */
-export function resolveImageEndpoint (requested: ImageSize, asset: Asset): ImageEndpoint {
+export function resolveImageEndpoint (requested: ImageSize, asset: Asset, immichAllowsOriginal = true): ImageEndpoint {
   const attachment = requested === ImageSize.original
   // Thumbnail is the grid poster: served as-is, never clamped (a video/gif
   // thumbnail must stay a small still, not get promoted to the original file).
   if (requested === ImageSize.thumbnail) {
     return { subpath: '/thumbnail', attachment, servedSize: ImageSize.thumbnail }
   }
-  // gif/video have no usable preview or fullsize (a static frame), so they are
-  // always served from the original file, bypassing the operator ceilings.
-  if (requiresOriginal(asset)) {
-    return endpointFor(ImageSize.original, asset, attachment)
+  if (isVideoAsset(asset) && !attachment) {
+    return endpointFor(ImageSize.preview, asset, attachment)
   }
-  const served = clamp(requested, ImageSize.preview, ceiling(requested))
-  return endpointFor(served, asset, attachment)
+  // A gif, or a video download, has no usable preview or fullsize (a static frame),
+  // so it is served from the original file, bypassing the operator ceilings.
+  const served = requiresOriginal(asset) ? ImageSize.original : clamp(requested, ImageSize.preview, ceiling(requested))
+  const endpoint = endpointFor(served, asset, attachment)
+  if (immichAllowsOriginal || endpoint.subpath !== '/original') return endpoint
+  // Immich refuses `/original` for this share, and its fullsize too where that is
+  // the original (web formats). The best it does serve beats a broken image.
+  const converted = asset.originalMimeType && !isWebDisplayable(asset) && !requiresOriginal(asset)
+  return endpointFor(converted ? ImageSize.fullsize : ImageSize.preview, asset, attachment)
 }
 
 /**
@@ -143,7 +151,7 @@ export function resolveDownloadEndpoint (asset: Asset, immichAllowsOriginalDownl
   if (!immichAllowsOriginalDownload && isVideoAsset(asset)) {
     return { subpath: '/video/playback', attachment: true, servedSize: ImageSize.original }
   }
-  return resolveImageEndpoint(ImageSize.original, asset)
+  return resolveImageEndpoint(ImageSize.original, asset, immichAllowsOriginalDownload)
 }
 
 /**

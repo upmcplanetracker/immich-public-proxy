@@ -70,9 +70,8 @@ export function positionStem ({ shareKey, position, count }: AssetPosition): str
 
 /**
  * Map a MIME type to a file extension (including the dot), case-insensitively.
- * Returns '' for unknown types; obscure RAW types fall through to '' so
- * the original filename (which usually has the correct extension) is
- * preserved by `withMimeExtension`.
+ * Returns '' for unknown types, such as most RAW formats; the original file's
+ * own extension is used for those.
  */
 function mimeToExt (mime: string | undefined): string {
   if (!mime) return ''
@@ -141,14 +140,19 @@ export function getFilename (asset: Asset, servedSize: ImageSize = ImageSize.ori
     servedMime = 'image/jpeg'
   }
 
+  // A name made here for a type `mimeToExt` doesn't know (RAW, 3GP) takes the original's extension
+  const extension = servedSize === ImageSize.original && !mimeToExt(servedMime)
+    ? /\.[a-z0-9]{1,16}$/i.exec(sanitize(asset.originalFileName || ''))?.[0].toLowerCase() ?? ''
+    : ''
+
   switch (getConfigOption('ipp.downloadedFilename', DEFAULT_FILENAME_MODE)) {
     case 1:
       // Immich's ID number for this asset
-      return withMimeExtension(asset.id, servedMime)
+      return withMimeExtension(asset.id, servedMime) + extension
     case 2:
       // Anonymous and deterministic: share-hash prefix plus album position,
       // so a re-download of the same share overwrites the first copy.
-      return withMimeExtension(position ? positionStem(position) : asset.id, servedMime)
+      return withMimeExtension(position ? positionStem(position) : asset.id, servedMime) + extension
     default: {
       // By default, use the asset's original filename
       const cleanName = asset.originalFileName ? sanitize(asset.originalFileName) : ''

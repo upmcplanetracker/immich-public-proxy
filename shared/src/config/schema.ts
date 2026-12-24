@@ -273,7 +273,7 @@ const metadataFlag = (group: 'description' | 'exif' | 'location', flag: string, 
 
 export const OPTIONS: readonly OptionDef[] = [
   // --- General (IPP) ---
-  num('ipp.allowDownload', 0, 'Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share\'s Immich "Allow download" setting, 2 = always.', { oneOf: [0, 1, 2] }),
+  num('ipp.allowDownload', 0, 'Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share\'s Immich "Allow download" setting, 2 = always. With 2, a share whose Immich setting is off gives previews, as Immich refuses the originals.', { oneOf: [0, 1, 2] }),
   str('ipp.maxDownloadQuality', 'original', 'Highest quality served for downloads (download button and zip).', ['preview', 'fullsize', 'original']),
   num('ipp.downloadedFilename', 2, 'Downloaded file names: 0 = original filename, 1 = Immich asset ID, 2 = anonymous share prefix + position.', { oneOf: [0, 1, 2] }),
   str('ipp.maxZoomQuality', 'preview', 'Highest quality the lightbox loads when zooming past fit-to-screen.', ['preview', 'fullsize']),

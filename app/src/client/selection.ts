@@ -203,7 +203,7 @@ async function downloadSelected () {
   // Form POST so the browser handles streaming the zip directly to disk.
   const form = document.createElement('form')
   form.method = 'POST'
-  form.action = window.location.pathname + '/download'
+  form.action = window.location.pathname.replace(/\/+$/, '') + '/download'
   const input = document.createElement('input')
   input.type = 'hidden'
   input.name = 'assets'
