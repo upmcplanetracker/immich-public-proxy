@@ -18,6 +18,7 @@ import {
 } from './lightbox-ui.js'
 import { registerSidebar } from './sidebar.js'
 import { registerLazyDetail } from './metadata.js'
+import { showPageOf } from './pages.js'
 
 /**
  * Replace the current history entry with the same URL minus any hash.
@@ -254,6 +255,9 @@ export function initLightbox () {
     const pswp = state.lightbox.pswp
     const item = state.items[pswp.currIndex]
     if (item) {
+      // On the entry closing goes back to: the browser would undo our scroll to
+      // the last photo. Reset in the popstate handler, so a reload keeps its place.
+      history.scrollRestoration = 'manual'
       history.pushState({ pswp: true }, '', '#' + item.id)
       state.lightboxPushedHistory = true
     }
@@ -291,11 +295,13 @@ export function initLightbox () {
       // link; strip it for a clean exit URL.
       state.closingFromHistory = false
       clearHashIfPresent()
+      history.scrollRestoration = 'auto'
       return
     }
     if (state.lightbox && state.lightbox.pswp && state.lightboxPushedHistory) {
       state.closingFromHistory = true
       state.lightbox.pswp.close()
+      history.scrollRestoration = 'auto'
     }
   })
 
@@ -366,7 +372,10 @@ export function openLightbox (index: number) {
  * doesn't jiggle the page.
  */
 function scrollToCurrentSlide (index: number) {
-  if (!state.container || index == null || !state.layout[index]) return
+  if (!state.container || index == null) return
+  // Paged to a photo on another page of the grid
+  showPageOf(index)
+  if (!state.layout[index]) return
   const entry = state.layout[index]
   const containerTop = state.container.getBoundingClientRect().top + window.scrollY
   const tileTop = containerTop + entry.top

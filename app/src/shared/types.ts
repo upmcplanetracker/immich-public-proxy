@@ -110,6 +110,8 @@ export interface InitParams {
   metadataConfig?: MetadataConfig
   groupByDate?: GroupByDateMode | false
   metaBase?: string
+  /** Items per page of the grid until the visitor chooses; 0 is all on one */
+  pageSize?: number
   /** The visitor unlocked this share with a password, which wears off */
   passwordProtected?: boolean
 }

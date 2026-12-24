@@ -342,6 +342,7 @@ export const OPTIONS: readonly OptionDef[] = [
   option('ipp.gallery.groupByDate', false, 'false | month | day', parseGroupByDate, {
     app: 'ipp', description: 'Group gallery thumbnails under date headers.'
   }),
+  num('ipp.gallery.pageSize', 100, 'Photos per gallery page until the visitor picks another number below the grid. 0 = all on one page.', { oneOf: [0, 25, 50, 100, 200] }),
   bool('ipp.gallery.singleImage', false, 'Show a gallery page for a single-image share instead of the image file.'),
   bool('ipp.gallery.singleVideo', true, 'Show a gallery page for a single-video share instead of the video file.'),
   bool('ipp.gallery.singleItemAutoOpen', true, 'Open the lightbox automatically on single-item gallery pages.'),

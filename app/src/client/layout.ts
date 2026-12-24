@@ -26,7 +26,8 @@ export interface LayoutResult {
  * Compute tile positions, group-header positions, and total scroll height
  * for the gallery at the given container width.
  *
- * Reads `state.items` and `state.groupByDate`. Output is pure data - the
+ * Reads `state.items`, the current page's range and `state.groupByDate`. Items
+ * on other pages get no position. Output is pure data - the
  * caller (virtualisation) is responsible for actually placing DOM nodes
  * according to the returned positions.
  *
@@ -60,9 +61,14 @@ export function computeLayout (containerW: number): LayoutResult {
   }
 }
 
+/** The end of the current page, within the items there are. */
+function pageEnd (): number {
+  return Math.min(state.pageEnd, state.items.length)
+}
+
 function itemIndices (): number[] {
-  const out = new Array(state.items.length)
-  for (let i = 0; i < state.items.length; i++) out[i] = i
+  const out: number[] = []
+  for (let i = state.pageStart; i < pageEnd(); i++) out.push(i)
   return out
 }
 
@@ -73,7 +79,7 @@ function groupItemsByDate (mode: GroupByDateMode): GroupSpec[] {
   const keyLen = mode === 'day' ? 10 : 7
   // Preserve item order (already sorted desc by builder.ts when grouping is on)
   const map = new Map<string, GroupSpec>()
-  for (let i = 0; i < state.items.length; i++) {
+  for (let i = state.pageStart; i < pageEnd(); i++) {
     const item = state.items[i]
     const key = (item.localDateTime || item.fileCreatedAt || '').slice(0, keyLen) || 'undated'
     let g = map.get(key)
@@ -85,7 +91,7 @@ function groupItemsByDate (mode: GroupByDateMode): GroupSpec[] {
   }
   // When every item is undated (typically because the share's "Show metadata"
   // toggle stripped dates upstream), drop the lone "Undated" header
-  if (map.size === 1 && map.has('undated')) {
+  if (map.size === 1 && map.has('undated') && !state.items.some(item => item.localDateTime || item.fileCreatedAt)) {
     map.get('undated')!.label = null
   }
   return Array.from(map.values())

@@ -11,6 +11,7 @@ import type { InitParams } from '../shared/types.js'
 import { state } from './state.js'
 import { setupToolbar } from './selection.js'
 import { initLightbox, openLightbox } from './lightbox.js'
+import { setupPages } from './pages.js'
 import { computeLayoutAndRender, onScroll } from './virtualisation.js'
 
 function readInitParams (): InitParams {
@@ -52,6 +53,7 @@ function init () {
   state.container = document.getElementById('gallery')
   if (!state.container) return
 
+  setupPages(params.pageSize || 0)
   setupToolbar()
   initLightbox()
 

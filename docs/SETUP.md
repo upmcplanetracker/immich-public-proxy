@@ -25,6 +25,8 @@ Deployment, sharing and development notes. The full list of environment variable
 - **Share button on phones** for the selected items. It opens the phone's share sheet, which on an iPhone can save them
   straight to Photos. It needs HTTPS and a browser that can share files. Android browsers based on Chromium take at
   most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
+- **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
+  choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor

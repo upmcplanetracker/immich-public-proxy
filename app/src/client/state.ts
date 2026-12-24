@@ -60,6 +60,11 @@ export const state = {
   layout: [] as LayoutEntry[],
   headers: [] as HeaderEntry[],
   groupByDate: false as GroupByDateMode | false,
+  // The page of the grid on screen, and the items on it as [pageStart, pageEnd). See pages.ts
+  pageSize: 0,
+  page: 0,
+  pageStart: 0,
+  pageEnd: Infinity,
   container: null as HTMLElement | null,
   lightbox: null as PhotoSwipeLightboxInstance,
   lightboxConfig: {} as Partial<LightboxConfig>,

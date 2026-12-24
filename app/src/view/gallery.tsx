@@ -21,6 +21,7 @@ export interface GalleryProps {
   metadataConfig: MetadataConfig
   groupByDate: GroupByDateMode | false
   metaBase?: string
+  pageSize?: number
   passwordProtected?: boolean
   // The upload service's page for this share, when it accepts uploads
   uploadLink?: string
@@ -37,6 +38,7 @@ export function Gallery (props: GalleryProps) {
     metadataConfig: props.metadataConfig,
     groupByDate: props.groupByDate,
     metaBase: props.metaBase,
+    pageSize: props.pageSize,
     passwordProtected: props.passwordProtected
   })
   const firstItem = props.items[0]
@@ -115,6 +117,34 @@ export function Gallery (props: GalleryProps) {
 {/* Container is intentionally empty - web.js's virtualisation manager
             populates it with only the tiles within the viewport buffer. */}
         <div id="gallery"></div>
+        {/* Shown by the client when the share has more than one page of the smallest size */}
+        <nav id="pager" aria-label="Gallery pages" hidden>
+          <div id="pager-nav">
+            <button id="pager-first" class="toolbar-btn" type="button" title="First page" aria-label="First page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.41,16.59L13.82,12L18.41,7.41L17,6L11,12L17,18L18.41,16.59M6,6H8V18H6V6Z"/></svg>
+            </button>
+            <button id="pager-prev" class="toolbar-btn" type="button" title="Previous page" aria-label="Previous page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z"/></svg>
+            </button>
+            <span id="pager-status" role="status"></span>
+            <button id="pager-next" class="toolbar-btn" type="button" title="Next page" aria-label="Next page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z"/></svg>
+            </button>
+            <button id="pager-last" class="toolbar-btn" type="button" title="Last page" aria-label="Last page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.59,7.41L10.18,12L5.59,16.59L7,18L13,12L7,6L5.59,7.41M16,6H18V18H16V6Z"/></svg>
+            </button>
+          </div>
+          <label>
+            Per page{' '}
+            <select id="pager-size">
+              <option value="25">25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+              <option value="0">All</option>
+            </select>
+          </label>
+        </nav>
         {props.showDownloadZip && (
           <div id="select-toolbar" hidden>
             <button id="select-cancel" class="toolbar-btn" type="button" aria-label="Exit selection mode">
