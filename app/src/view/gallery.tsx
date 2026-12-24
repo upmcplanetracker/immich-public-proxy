@@ -122,9 +122,14 @@ export function Gallery (props: GalleryProps) {
             </button>
             <span id="select-count">0 selected</span>
             <button id="select-all" class="toolbar-btn-text" type="button">Select all</button>
-            <button id="select-download" class="toolbar-btn" type="button" aria-label="Download selected">
+            <button id="select-download-files" class="toolbar-btn" type="button" title="Download as separate files" aria-label="Download selected as separate files">
               <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="currentColor" d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/>
+                <path fill="currentColor" d="M9,1V7H5L12,14L19,7H15V1H9M5,16V18H19V16H5M5,20V22H19V20H5Z"/>
+              </svg>
+            </button>
+            <button id="select-download" class="toolbar-btn" type="button" title="Download as zip" aria-label="Download selected as zip">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" d="M20 6H12L10 4H4C2.9 4 2 4.9 2 6V18C2 19.1 2.9 20 4 20H20C21.1 20 22 19.1 22 18V8C22 6.9 21.1 6 20 6M20 18H16V16H14V18H4V8H14V10H16V8H20V18M16 12V10H18V12H16M14 12H16V14H14V12M18 16H16V14H18V16Z"/>
               </svg>
             </button>
           </div>

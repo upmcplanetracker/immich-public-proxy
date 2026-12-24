@@ -1,7 +1,9 @@
 // Selection mode (long-press to enter, checkmarks on tiles, toolbar at the
 // bottom). Selected IDs are POSTed to /share/:key/download for a server-side
-// zip, or downloaded directly for a single selection.
+// zip, or downloaded directly: a single selection, or "separate files".
 
+import type { GalleryItem } from '../shared/types.js'
+import { SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { state } from './state.js'
 
 /**
@@ -18,7 +20,8 @@ export function enterSelectMode () {
 
 /**
  * Leave selection mode and clear the selection. Removes the visual marker
- * from every tile currently in the DOM. No-op if not in select mode.
+ * from every tile currently in the DOM, and stops a running "separate files"
+ * download from starting more files. No-op if not in select mode.
  */
 export function exitSelectMode () {
   if (!state.selectMode) return
@@ -26,6 +29,7 @@ export function exitSelectMode () {
   // Clear DOM markers on the tiles currently in the DOM
   for (const a of state.renderedTiles.values()) a.classList.remove('selected')
   state.selected.clear()
+  state.savingFiles = null
   if (state.container) state.container.classList.remove('select-mode')
   if (state.toolbarEl) state.toolbarEl.hidden = true
   updateSelectionUI()
@@ -49,9 +53,13 @@ export function toggleSelection (id: string) {
 
 function updateSelectionUI () {
   if (state.countEl) {
-    state.countEl.textContent = state.selected.size + ' selected'
+    state.countEl.textContent = state.savingFiles
+      ? 'Saving ' + state.savingFiles.started + '/' + state.savingFiles.total
+      : state.selected.size + ' selected'
   }
-  if (state.downloadBtn) state.downloadBtn.disabled = state.selected.size === 0
+  for (const btn of [state.downloadBtn, state.downloadFilesBtn]) {
+    if (btn) btn.disabled = state.selected.size === 0 || !!state.savingFiles
+  }
   if (state.selectAllBtn) {
     state.selectAllBtn.textContent =
       state.selected.size === state.items.length ? 'Deselect all' : 'Select all'
@@ -60,7 +68,8 @@ function updateSelectionUI () {
 
 function selectAllOrNone () {
   if (state.selected.size === state.items.length) {
-    // Deselect all but keep select mode active
+    // Deselect all but keep select mode active; also stops a running download
+    state.savingFiles = null
     for (const a of state.renderedTiles.values()) a.classList.remove('selected')
     state.selected.clear()
     updateSelectionUI()
@@ -70,6 +79,42 @@ function selectAllOrNone () {
     for (const a of state.renderedTiles.values()) a.classList.add('selected')
     updateSelectionUI()
   }
+}
+
+/** Start the browser's own download of one item, through a temporary link. */
+function saveItem (item: GalleryItem) {
+  if (!item.downloadUrl) return
+  const a = document.createElement('a')
+  a.href = item.downloadUrl
+  a.download = item.downloadFilename || ''
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+/**
+ * Download each selected item as its own file, in gallery order. The toolbar
+ * shows progress; deselecting all or leaving selection
+ * mode stops the rest.
+ */
+async function downloadSelectedFiles () {
+  const items = state.items.filter(it => state.selected.has(it.id))
+  if (items.length === 0 || state.savingFiles) return
+  const run = { started: 0, total: items.length }
+  state.savingFiles = run
+  updateSelectionUI()
+  await saveFiles(items, {
+    save: saveItem,
+    onProgress: started => {
+      run.started = started
+      updateSelectionUI()
+    },
+    wait: () => new Promise(resolve => setTimeout(resolve, SAVE_INTERVAL_MS)),
+    cancelled: () => state.savingFiles !== run
+  })
+  if (state.savingFiles !== run) return
+  state.savingFiles = null
+  updateSelectionUI()
 }
 
 /**
@@ -85,12 +130,7 @@ function downloadSelected () {
     const id = state.selected.values().next().value
     const item = state.items.find(it => it.id === id)
     if (item && item.downloadUrl) {
-      const a = document.createElement('a')
-      a.href = item.downloadUrl
-      a.download = item.downloadFilename || ''
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
+      saveItem(item)
       return
     }
   }
@@ -110,7 +150,7 @@ function downloadSelected () {
 
 /**
  * Look up the selection toolbar in the DOM and wire its buttons (cancel,
- * select-all, download). Called once at init time. If the toolbar element
+ * select-all, both downloads). Called once at init time. If the toolbar element
  * isn't on the page (the share doesn't allow downloads), this short-circuits
  * and selection-related code paths never activate.
  */
@@ -122,8 +162,10 @@ export function setupToolbar () {
   state.selectAllBtn = document.getElementById('select-all') as HTMLButtonElement | null
   state.cancelBtn = document.getElementById('select-cancel') as HTMLButtonElement | null
   state.downloadBtn = document.getElementById('select-download') as HTMLButtonElement | null
+  state.downloadFilesBtn = document.getElementById('select-download-files') as HTMLButtonElement | null
   if (state.cancelBtn) state.cancelBtn.addEventListener('click', exitSelectMode)
   if (state.selectAllBtn) state.selectAllBtn.addEventListener('click', selectAllOrNone)
   if (state.downloadBtn) state.downloadBtn.addEventListener('click', downloadSelected)
+  if (state.downloadFilesBtn) state.downloadFilesBtn.addEventListener('click', downloadSelectedFiles)
   updateSelectionUI()
 }
