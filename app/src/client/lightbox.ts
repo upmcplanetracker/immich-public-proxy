@@ -1,6 +1,6 @@
 // PhotoSwipe instantiation, data-source construction, history / hash
-// navigation. Individual UI elements (caption, download, fullscreen, motion
-// photo, sidebar) live in lightbox-ui.ts and sidebar.ts.
+// navigation. Individual UI elements (caption, share, download, fullscreen,
+// motion photo, sidebar) live in lightbox-ui.ts and sidebar.ts.
 
 // Relative to this file's own versioned URL (`/share/static/<version>/js/client/`),
 // so a release never runs with a cached copy of an older one.
@@ -15,7 +15,8 @@ import {
   registerCaption,
   registerDownloadButton,
   registerFullscreenButton,
-  registerMotionButton
+  registerMotionButton,
+  registerShareButton
 } from './lightbox-ui.js'
 import { registerPanorama } from './panorama.js'
 import { registerSidebar } from './sidebar.js'
@@ -236,7 +237,10 @@ export function initLightbox () {
 
   registerZoomUpgrade(state.lightbox)
   registerBackButton(state.lightbox)
-  if (state.lightboxConfig.showDownload) registerDownloadButton(state.lightbox)
+  if (state.lightboxConfig.showDownload) {
+    registerShareButton(state.lightbox)
+    registerDownloadButton(state.lightbox)
+  }
   registerFullscreenButton(state.lightbox)
   // No config gate: the server omits `motionUrl` when motion photos are off.
   registerMotionButton(state.lightbox)

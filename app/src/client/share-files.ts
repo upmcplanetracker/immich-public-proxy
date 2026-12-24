@@ -1,6 +1,7 @@
-// Hands the selected items to the phone's own share sheet, which on an iPhone
-// can save them straight to Photos. ShareRun holds the queue and has no DOM,
-// so it can be tested on its own; the browser parts are below it.
+// Hands the selected items, or the one open in the lightbox, to the phone's own
+// share sheet, which on an iPhone can save them straight to Photos. ShareRun
+// holds the queue and has no DOM, so it can be tested on its own; the browser
+// parts are below it.
 
 import type { GalleryItem } from '../shared/types.js'
 
@@ -157,6 +158,17 @@ export async function loadShareFile (item: GalleryItem, limits: ShareLimits, sig
   }
   const blob = await res.blob()
   return new File([blob], name, { type })
+}
+
+/** The hooks that are the same wherever a share starts: this browser's limits, and its share sheet. */
+export function browserShareHooks (): Pick<ShareHooks, 'limits' | 'load' | 'share' | 'canShareNow'> {
+  return {
+    // Only Chromium has userAgentData
+    limits: shareLimits('userAgentData' in navigator),
+    load: loadShareFile,
+    share: files => navigator.share({ files }),
+    canShareNow: () => !!navigator.userActivation?.isActive
+  }
 }
 
 /** A phone or tablet whose browser can pass files to the share sheet. */
