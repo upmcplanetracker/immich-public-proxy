@@ -1,15 +1,18 @@
 // PhotoSwipe UI element registrations: back button, caption (description),
-// download button, fullscreen toggle, motion photo toggle. Each is gated by
+// share and download buttons, fullscreen toggle, motion photo toggle. Each is gated by
 // config or feature detection. The info sidebar lives in `sidebar.ts`.
 
+import { browserShareHooks, canShareFiles, ShareRun } from './share-files.js'
 import { state } from './state.js'
+import { stillUnlocked } from './unlock.js'
 import {
   ICON_BACK,
   ICON_DOWNLOAD,
   ICON_FULLSCREEN,
   ICON_FULLSCREEN_EXIT,
   ICON_MOTION_PAUSE,
-  ICON_MOTION_PLAY
+  ICON_MOTION_PLAY,
+  ICON_SHARE
 } from './icons.js'
 
 // PhotoSwipe types are not bundled with the project. These two interfaces
@@ -126,6 +129,76 @@ export function registerCaption (lightbox: LightboxInstance) {
         pswp.on('change', render)
         // Re-render when a lazy album item's description arrives after open.
         state.slideRefreshers.push(render)
+      }
+    })
+  })
+}
+
+/**
+ * Register the share button, which hands the open photo or video to the
+ * phone's share sheet. Skipped where the browser can't share files. Like the
+ * download button, it is only for shares that allow downloads.
+ *
+ * A file that takes long to load needs a second tap (see ShareRun); the hint
+ * under the button says so. Moving to another slide or closing drops the file.
+ */
+export function registerShareButton (lightbox: LightboxInstance) {
+  if (!canShareFiles()) return
+  lightbox.on('uiRegister', () => {
+    lightbox.pswp.ui.registerElement({
+      name: 'share-button',
+      order: 8, // Registered before the download button, so it sits to its left
+      isButton: true,
+      html: ICON_SHARE + '<span class="ipp-share__hint"></span>',
+      onInit: (el: HTMLElement, pswp: PswpInstance) => {
+        let run: ShareRun | null = null
+
+        const update = () => {
+          const loading = run?.phase === 'loading'
+          const ready = run?.phase === 'ready'
+          el.hidden = !state.items[pswp.currIndex]?.downloadUrl
+          el.classList.toggle('ipp-share--loading', loading)
+          el.classList.toggle('ipp-share--ready', ready)
+          const hint = el.querySelector('.ipp-share__hint')
+          if (hint) hint.textContent = loading ? 'Loading' : ready ? 'Tap again to share' : ''
+          const label = ready ? 'Tap again to share' : 'Share or save to Photos'
+          el.setAttribute('aria-label', label)
+          el.setAttribute('title', label)
+          el.setAttribute('aria-busy', String(loading))
+        }
+
+        const reset = () => {
+          run?.cancel()
+          run = null
+          update()
+        }
+
+        el.addEventListener('click', () => {
+          if (run) {
+            run.tap()
+            return
+          }
+          const item = state.items[pswp.currIndex]
+          if (!item?.downloadUrl) return
+          const hooks = browserShareHooks()
+          const current = new ShareRun([item], {
+            ...hooks,
+            // A dismissed sheet ends it: for one file there is no batch to keep asking about
+            share: files => hooks.share(files).catch(e => { if (e?.name !== 'AbortError') throw e }),
+            onChange: update,
+            onDone: async leftOut => {
+              if (leftOut.length > 0 && !await stillUnlocked()) return
+              if (run !== current) return
+              reset()
+              if (leftOut.length > 0) window.alert('This file could not be shared. Try the download button, or reload the page.')
+            }
+          })
+          run = current
+          current.start()
+        })
+        pswp.on('change', reset)
+        pswp.on('close', reset)
+        update()
       }
     })
   })

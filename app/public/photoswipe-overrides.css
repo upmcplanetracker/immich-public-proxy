@@ -55,6 +55,51 @@
   color: #fff;
 }
 
+/* Share button: the hint hangs below it, so the button mustn't clip it */
+.pswp__top-bar .pswp__button--share-button {
+  overflow: visible;
+}
+
+.ipp-share__hint {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: #fff;
+  color: #000;
+  font: 500 13px var(--font-sans, sans-serif);
+  white-space: nowrap;
+}
+
+.ipp-share__hint:empty {
+  display: none;
+}
+
+.ipp-share--loading .pswp__icn {
+  opacity: 0.5;
+}
+
+/* Most photos load at once: don't flash the hint for those */
+.ipp-share--loading .ipp-share__hint {
+  animation: ipp-share-hint 0.2s 0.4s backwards;
+}
+
+@keyframes ipp-share-hint {
+  from { opacity: 0; }
+}
+
+/* The file is loaded and the share sheet needs one more tap */
+.pswp__top-bar .pswp__button--share-button.ipp-share--ready {
+  background-color: #fff;
+  opacity: 1;
+}
+
+.pswp__top-bar .pswp__button--share-button.ipp-share--ready .pswp__icn {
+  color: #000;
+}
+
 /* Side arrows: hover-revealed on desktop, hidden by default on mobile */
 .pswp__button--arrow {
   width: 56px;
@@ -309,6 +354,10 @@ html .pswp--panorama .pswp__button--arrow:focus-visible {
   }
   .ipp-spin__speed {
     display: none;
+  }
+  /* A 360 photo has the most buttons: without gaps they fit at full width */
+  .pswp--panorama .pswp__top-bar .pswp__button {
+    margin: 6px 0;
   }
 }
 

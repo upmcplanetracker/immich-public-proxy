@@ -5,7 +5,7 @@
 import type { GalleryItem } from '../shared/types.js'
 import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { archiveFormat, setupArchiveFormat } from './archive-format.js'
-import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
+import { browserShareHooks, canShareFiles, ShareRun } from './share-files.js'
 import { nextSelectStep, SELECT_LABELS, selectionNote } from './selection-text.js'
 import type { SelectionCounts } from './selection-text.js'
 import { state } from './state.js'
@@ -187,11 +187,7 @@ function shareSelected () {
   const items = state.items.filter(it => state.selected.has(it.id))
   if (items.length === 0 || state.savingFiles) return
   const run = new ShareRun(items, {
-    // Only Chromium has userAgentData
-    limits: shareLimits('userAgentData' in navigator),
-    load: loadShareFile,
-    share: files => navigator.share({ files }),
-    canShareNow: () => !!navigator.userActivation?.isActive,
+    ...browserShareHooks(),
     onChange: updateSelectionUI,
     onDone: async leftOut => {
       if (leftOut.length > 0 && !await stillUnlocked()) return

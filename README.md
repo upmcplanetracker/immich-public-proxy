@@ -4,7 +4,7 @@ Immich Public Proxy (IPP) sits between the internet and your [Immich](https://im
 
 > Fork of **[Immich Public Proxy](https://github.com/alangrainger/immich-public-proxy)** by **[Alan Grainger](https://github.com/alangrainger)**. Thanks to Alan: all of the original design and nearly all of the code are his. If you want the supported version, use his ([upstream docs](https://docs.ipp.nz)). Problems with this fork belong here, not upstream.
 
-**Added here:** saving selected photos as separate files or straight to a phone's photo library, tar downloads, gallery pages, archive uploads, stricter limits and headers, better logs, and settings by environment variable only. [Full comparison](docs/SETUP.md#what-is-different-in-this-fork) with upstream 4.3.1, made 2026-12-24.
+**Added here:** saving photos straight to a phone's photo library, saving a selection as separate files, tar downloads, gallery pages, archive uploads, stricter limits and headers, better logs, and settings by environment variable only. [Full comparison](docs/SETUP.md#what-is-different-in-this-fork) with upstream 4.3.1, made 2026-12-24.
 
 > [!WARNING]
 > **AI-written code.** This fork is 100% AI-coded. Every change was written by an AI assistant (Claude) at my direction, then built and tested before it was committed. Review it before trusting it with anything that matters.
