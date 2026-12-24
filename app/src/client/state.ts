@@ -3,6 +3,7 @@
 // top-level `let`s. Layout / scroll-tuning constants live here too because
 // they are read by multiple modules. SVG icon strings live in `icons.ts`.
 
+import type { ShareRun } from './share-files.js'
 import type { GalleryItem, LightboxConfig, MetadataConfig, GroupByDateMode } from '../shared/types.js'
 
 // ----- layout / scroll tuning ----------------------------------------------
@@ -91,6 +92,9 @@ export const state = {
   cancelBtn: null as HTMLButtonElement | null,
   downloadBtn: null as HTMLButtonElement | null,
   downloadFilesBtn: null as HTMLButtonElement | null,
+  shareBtn: null as HTMLButtonElement | null,
+  // The running share of the selection, if any
+  shareRun: null as ShareRun | null,
   // Progress of a running "separate files" download. Null when none runs, and
   // replaced by each new run, so a run can tell that it was cancelled.
   savingFiles: null as { started: number, total: number } | null,
