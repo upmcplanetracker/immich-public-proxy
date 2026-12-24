@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { accessible, connectionHint, enforceMinimumImmichVersion, fetchImmich, isImmichReachable, request } from '../src/immich/client'
+import { accessible, connectionHint, enforceMinimumImmichVersion, fetchImmich, immichUpdateNote, isImmichReachable, request } from '../src/immich/client'
 import { setLogLevel } from '../src/utils/log'
 
 // Connection retry, outage logging and the startup wait loop.
@@ -128,6 +128,14 @@ describe('request retries', () => {
   })
 })
 
+describe('immichUpdateNote', () => {
+  it('suggests updating below version 4 only', () => {
+    expect(immichUpdateNote({ major: 3 })).toMatch(/consider updating/)
+    expect(immichUpdateNote({ major: 4 })).toBeUndefined()
+    expect(immichUpdateNote({ major: 5 })).toBeUndefined()
+  })
+})
+
 describe('enforceMinimumImmichVersion', () => {
   it('waits for Immich, logging every attempt, then reports success with the attempt count', async () => {
     await resetState()
@@ -166,6 +174,7 @@ describe('enforceMinimumImmichVersion', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ major: 3, minor: 0, patch: 0 })))
     await enforceMinimumImmichVersion()
     expect(lines.some(l => /Connected to Immich 3\.0\.0$/.test(l))).toBe(true)
+    expect(lines.some(l => /INFO .*API set: Immich 3\.0\.0 and newer/.test(l))).toBe(true)
   })
 
   it('stops waiting on an answer that retries cannot fix', async () => {

@@ -14,7 +14,7 @@
 
 import 'dotenv/config'
 import { parseArgs } from 'util'
-import { apiUrl, ConfigError, connectionHint, describeError, loadConfig } from '@ipp/core'
+import { apiUrl, ConfigError, connectionHint, describeError, immichUpdateNote, loadConfig } from '@ipp/core'
 import { fieldSeparator, filenamePrefix } from './config'
 import { isUsableSeparator, readUploadFilename, storedPrefix } from './filename'
 
@@ -131,28 +131,59 @@ async function callImmich<T> (apiKey: string, method: string, path: string, body
   }
 }
 
+/** One page of a search, in either of the forms below. */
+interface SearchReply {
+  assets?: { items?: Asset[], nextPage?: string | null, nextCursor?: string | null }
+}
+
+/**
+ * Whether Immich takes a search as a `filter` with a `cursor`. It has since
+ * 3.2.0, which deprecated the older fields; they and `filter` can't be mixed.
+ * Reports the version and the choice.
+ */
+async function hasSearchFilter (apiKey: string, print: TagOptions['print']): Promise<boolean> {
+  const version = await immich<{ major?: unknown, minor?: unknown, patch?: unknown }>(apiKey, 'GET', '/server/version')
+  const { major, minor } = version ?? {}
+  if (typeof major !== 'number' || typeof minor !== 'number') throw new ImmichError('GET /server/version gave no version. Check IMMICH_URL.')
+  const filtered = major > 3 || (major === 3 && minor >= 2)
+  print('Immich ' + major + '.' + minor + '.' + (version.patch ?? 0) + ', API set: ' +
+    (filtered ? '3.2 and newer (search by filter and cursor)' : 'before 3.2 (search by filename and page)'))
+  const note = immichUpdateNote({ major })
+  if (note) print(note)
+  return filtered
+}
+
 /**
  * The key owner's assets whose filename starts with `prefix`. Immich's
- * filename search is a case-insensitive substring match that also returns
+ * filename search ignores case (before 3.2 it also matches anywhere in the name) and returns
  * partners' photos, so each result is checked here. Trashed assets and the
  * hidden video half of a motion photo are left out.
  */
-async function findUploads (apiKey: string, prefix: string): Promise<Asset[]> {
+async function findUploads (apiKey: string, prefix: string, print: TagOptions['print']): Promise<Asset[]> {
   const me = await immich<{ id: string }>(apiKey, 'GET', '/users/me')
   if (typeof me?.id !== 'string') throw new ImmichError('GET /users/me gave no user id. Check IMMICH_URL.')
   // By id: an upload arriving during the search moves an asset onto the next page, to be listed twice
   const found = new Map<string, Asset>()
+  const filtered = await hasSearchFilter(apiKey, print)
   let page = 1
+  let cursor: string | undefined
+  const cursors = new Set<string>()
   for (;;) {
-    const reply: { assets?: { items?: Asset[], nextPage?: string | null } } = await immich(apiKey, 'POST', '/search/metadata', {
-      originalFileName: prefix,
-      page,
-      size: SEARCH_PAGE_SIZE
-    })
+    const reply: SearchReply = await immich(apiKey, 'POST', '/search/metadata', filtered
+      ? { filter: { originalFileName: { startsWith: prefix } }, cursor, size: SEARCH_PAGE_SIZE }
+      : { originalFileName: prefix, page, size: SEARCH_PAGE_SIZE })
     if (!Array.isArray(reply?.assets?.items)) throw new ImmichError('POST /search/metadata gave no list of assets')
     for (const asset of reply.assets.items) {
       if (asset.ownerId !== me.id || asset.isTrashed || asset.visibility === 'hidden') continue
       if (asset.originalFileName?.startsWith(prefix)) found.set(asset.id, asset)
+    }
+    if (filtered) {
+      const next = reply.assets.nextCursor
+      // A repeated cursor would loop forever
+      if (!next || cursors.has(next)) return [...found.values()]
+      cursors.add(next)
+      cursor = next
+      continue
     }
     const next = Number(reply.assets.nextPage)
     // Only ever forwards, or a repeated page number would loop forever
@@ -174,7 +205,7 @@ export async function tagUploads (options: TagOptions): Promise<TagSummary> {
   const { apiKey, apply, parent, prefix, separator, print } = options
   const summary: TagSummary = { named: new Map(), anonymous: 0, unreadable: 0, tagged: 0 }
 
-  const uploads = await findUploads(apiKey, prefix)
+  const uploads = await findUploads(apiKey, prefix, print)
   print('Found ' + files(uploads.length) + ' starting with "' + prefix + '".')
   for (const asset of uploads) {
     const stored = readUploadFilename(asset.originalFileName, prefix, separator)

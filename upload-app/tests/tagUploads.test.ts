@@ -43,7 +43,7 @@ const ME = 'aaaaaaaa-0000-4000-8000-000000000001'
 const PARTNER = 'aaaaaaaa-0000-4000-8000-000000000002'
 
 /** A fake Immich: one owner, a few uploads over two search pages, and tag state that persists between runs. */
-function fakeImmich (extraAssets: Array<Record<string, unknown>> = []) {
+function fakeImmich (extraAssets: Array<Record<string, unknown>> = [], version = { major: 4, minor: 0, patch: 1 }) {
   let next = 0
   const asset = (originalFileName: string, extra: Record<string, unknown> = {}) => ({
     id: 'asset-' + (++next), ownerId: ME, originalFileName, visibility: 'timeline', isTrashed: false, ...extra
@@ -71,7 +71,14 @@ function fakeImmich (extraAssets: Array<Record<string, unknown>> = []) {
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
     if ((init.headers as Record<string, string>)['x-api-key'] !== 'good-key') return json({ message: 'Invalid API key' }, 401)
     if (path === '/users/me') return json({ id: ME })
+    if (path === '/server/version') return json(version)
+    if (path === '/search/metadata' && (version.major > 3 || version.minor >= 2)) {
+      // As Immich 5 will: the older fields are gone
+      if ('originalFileName' in body || 'page' in body || body.filter?.originalFileName?.startsWith !== 'ipp_upload_') return json({ message: 'Bad search' }, 400)
+      return json({ assets: body.cursor === 'c2' ? { items: page2, nextCursor: null } : { items: page1, nextCursor: 'c2' } })
+    }
     if (path === '/search/metadata') {
+      if ('filter' in body || 'cursor' in body) return json({ message: 'Unknown field' }, 400)
       return json({ assets: body.page === 1 ? { items: page1, nextPage: '2' } : { items: page2, nextPage: null } })
     }
     if (path === '/tags') {
@@ -130,7 +137,18 @@ describe('tagUploads', () => {
     vi.stubGlobal('fetch', immich.fetch)
     const summary = await tagUploads(options())
     expect(summary.named.has('bob')).toBe(false)
-    expect(lines[0]).toBe('Found 5 files starting with "ipp_upload_".')
+    expect(lines).toContain('Found 5 files starting with "ipp_upload_".')
+  })
+
+  it.each([[3, 0], [3, 1], [3, 2], [5, 0]])('finds the same files on Immich %i.%i', async (major, minor) => {
+    const immich = fakeImmich([], { major, minor, patch: 0 })
+    vi.stubGlobal('fetch', immich.fetch)
+    const summary = await tagUploads(options())
+    expect([...summary.named.values()].flat()).toHaveLength(3)
+    expect(summary.anonymous + summary.unreadable).toBe(2)
+    const older = major === 3 && minor < 2
+    expect(lines[0]).toBe('Immich ' + major + '.' + minor + '.0, API set: ' + (older ? 'before 3.2 (search by filename and page)' : '3.2 and newer (search by filter and cursor)'))
+    expect(lines.some(line => /consider updating/.test(line))).toBe(major < 4)
   })
 
   it('tags with --apply, and a second run tags nothing new', async () => {
@@ -166,9 +184,19 @@ describe('tagUploads', () => {
 
   describe('when Immich misbehaves', () => {
     const asset = (id: string) => ({ id, ownerId: ME, originalFileName: 'ipp_upload_ann,' + id + '.jpg', visibility: 'timeline', isTrashed: false })
-    /** `/users/me` answers; `search` gives each page. */
-    const searching = (search: (page: number) => Response | Promise<Response>) => vi.fn(async (url: string, init: RequestInit) =>
-      url.endsWith('/users/me') ? Response.json({ id: ME }) : search(JSON.parse(String(init.body)).page))
+    /** `/users/me` and the version answer; `search` gives each page. */
+    const searching = (search: (page: number) => Response | Promise<Response>, major = 3) => vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/users/me')) return Response.json({ id: ME })
+      if (url.endsWith('/server/version')) return Response.json({ major, minor: 0, patch: 0 })
+      return search(JSON.parse(String(init.body)).page)
+    })
+
+    it('ends when a cursor comes round again', async () => {
+      const fetch = searching(() => Response.json({ assets: { items: [asset('a')], nextCursor: 'same' } }), 5)
+      vi.stubGlobal('fetch', fetch)
+      expect((await tagUploads(options())).named.get('ann')).toHaveLength(1)
+      expect(fetch.mock.calls.length).toBeLessThan(6)
+    })
 
     it('ends when the next page number does not advance, and counts an asset listed twice once', async () => {
       vi.stubGlobal('fetch', searching(page => Response.json({ assets: { items: [asset('a'), asset('b')], nextPage: page === 1 ? '2' : '2' } })))
