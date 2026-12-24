@@ -72,6 +72,7 @@ export function registerSidebar (lightbox: LightboxInstance) {
   // keypress hook for arbitrary keys.
   window.addEventListener('keydown', (e) => {
     if (!state.lightbox || !state.lightbox.pswp) return
+    if (e.ctrlKey || e.metaKey || e.altKey) return // the browser's own shortcuts, such as its developer tools
     if (e.key === 'i' || e.key === 'I') {
       // Don't steal `i` from text inputs (none exist in the lightbox today,
       // but better safe).

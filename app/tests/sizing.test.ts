@@ -112,7 +112,7 @@ describe('fullsize (zoom tier, gated by maxZoomQuality)', () => {
   })
 })
 
-describe('gif / video (requiresOriginal) - always the original file, ceilings bypassed', () => {
+describe('gif / video (requiresOriginal)', () => {
   it('serves preview/fullsize/original requests from /original', () => {
     cfg['ipp.maxDownloadQuality'] = 'preview' // would downgrade a normal image
     cfg['ipp.maxZoomQuality'] = 'preview'
@@ -124,6 +124,25 @@ describe('gif / video (requiresOriginal) - always the original file, ceilings by
   it('keeps attachment keyed to intent: preview/fullsize display inline, original downloads', () => {
     expect(resolveImageEndpoint(ImageSize.preview, gif).attachment).toBe(false)
     expect(resolveImageEndpoint(ImageSize.original, gif).attachment).toBe(true)
+  })
+
+  it('shows a video as its poster, so the original file is only ever a download', () => {
+    for (const a of [video, videoMimeImage]) {
+      for (const size of [ImageSize.preview, ImageSize.fullsize]) {
+        expect(resolveImageEndpoint(size, a)).toEqual({ subpath: '/thumbnail', sizeQueryParam: 'preview', attachment: false, servedSize: ImageSize.preview })
+      }
+      expect(resolveImageEndpoint(ImageSize.original, a).subpath).toBe('/original')
+    }
+  })
+
+  it('serves the best Immich allows when the share refuses originals', () => {
+    cfg['ipp.maxZoomQuality'] = 'fullsize'
+    expect(resolveImageEndpoint(ImageSize.preview, gif, false)).toEqual({ subpath: '/thumbnail', sizeQueryParam: 'preview', attachment: false, servedSize: ImageSize.preview })
+    expect(resolveImageEndpoint(ImageSize.fullsize, jpeg, false).sizeQueryParam).toBe('preview')
+    expect(resolveDownloadEndpoint(jpeg, false)).toEqual({ subpath: '/thumbnail', sizeQueryParam: 'preview', attachment: true, servedSize: ImageSize.preview })
+    expect(resolveDownloadEndpoint(heic, false).sizeQueryParam).toBe('fullsize')
+    // An album item whose type isn't known yet
+    expect(resolveDownloadEndpoint(asset({ originalMimeType: undefined }), false).sizeQueryParam).toBe('preview')
   })
 
   it('still serves a thumbnail request as the grid poster, never the whole video', () => {

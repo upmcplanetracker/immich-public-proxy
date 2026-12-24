@@ -156,6 +156,16 @@ describe('getFilename position names (downloadedFilename: 2)', () => {
     expect(getFilename(videoAsset('clip.avi'), ImageSize.original, undefined, position)).toBe(`${HASH_OF_SHAREKEY}_002.avi`)
   })
 
+  it('keeps the original extension of a type it has no extension for', () => {
+    mocked.downloadedFilename = 2
+    expect(getFilename(imageAsset('DSC_1.CR2', 'image/x-canon-cr2'), ImageSize.original, undefined, { shareKey: 'k', position: 1, count: 1 })).toMatch(/_001\.cr2$/)
+    mocked.downloadedFilename = 1
+    expect(getFilename(videoAsset('old.3gp', 'video/3gpp'))).toBe('asset-id.3gp')
+    // Not when the bytes are a converted copy, or there is no name to go by
+    expect(getFilename(imageAsset('DSC_1.CR2', 'image/x-canon-cr2'), ImageSize.preview, 'image/webp')).toBe('asset-id.webp')
+    expect(getFilename({ ...imageAsset('', 'image/x-canon-cr2'), originalFileName: undefined })).toBe('asset-id')
+  })
+
   it('leaves modes 0 and 1 unchanged', () => {
     const share = shareOf(2)
     const position = positionInShare(share, 0)

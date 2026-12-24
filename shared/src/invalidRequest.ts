@@ -74,6 +74,16 @@ export function respondToInvalidRequest (res: Response, defaultResponse: number 
   handler(res, defaultResponse, logMessage)
 }
 
+/**
+ * The 4xx status Express or its body parser gave an error: a URL that can't be
+ * decoded, a malformed or oversized body. The sender's mistake, so not worth an
+ * ERROR line each time a scanner makes it.
+ */
+function badRequestStatus (err: unknown): number | undefined {
+  const status = (err as { status?: unknown } | null)?.status
+  return err instanceof Error && typeof status === 'number' && status >= 400 && status < 500 ? status : undefined
+}
+
 /** Seconds a visitor is told to wait when Immich could not be asked. */
 const UNAVAILABLE_RETRY_SECONDS = 5
 
@@ -86,6 +96,11 @@ const UNAVAILABLE_RETRY_SECONDS = 5
  * complete it, and the visitor would keep a truncated file as a whole one.
  */
 export function errorHandler (err: unknown, req: Request, res: Response, _next: NextFunction): void {
+  const clientError = badRequestStatus(err)
+  if (clientError && !res.headersSent) {
+    respondToInvalidRequest(res, clientError, 'Bad request for ' + maskPath(req.path) + ': ' + (err as Error).message)
+    return
+  }
   const unavailable = err instanceof ImmichUnavailableError
   if (unavailable) log.warn('Immich unavailable for ' + req.method + ' ' + maskPath(req.path) + ': ' + err.message)
   else log.error('Error handling ' + req.method + ' ' + maskPath(req.path), err)

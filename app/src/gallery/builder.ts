@@ -14,6 +14,9 @@ import { groupByDateMode } from './order'
 import { requiresOriginal } from './sizing'
 import { displayDimensions, metadataGroupActive, pickExif } from './exif'
 
+/** With more videos than this in a share, their content types are left to the browser. */
+const MAX_VIDEO_TYPE_PROBES = 20
+
 /**
  * Render a gallery page for a given SharedLink.
  *
@@ -46,6 +49,9 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
   const descriptionInSidebar = shareMetadataAllowed && !!getConfigOption('ipp.showMetadata.description.sidebar', false)
   const sidebarHasContent = shareMetadataAllowed && (descriptionInSidebar || metadataGroupActive('exif') || metadataGroupActive('location'))
 
+  // Each probe opens the video at Immich, all of them for one page view
+  const probeVideoTypes = share.assets.filter(a => a.type === AssetType.video).length <= MAX_VIDEO_TYPE_PROBES
+
   const items: GalleryItem[] = await Promise.all(share.assets.map(async (asset, index): Promise<GalleryItem> => {
     let videoData: string | undefined
     if (asset.type === AssetType.video) {
@@ -53,7 +59,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
       // Album "grid" videos defer the content-type probe (one upstream call
       // per video) - a <source> with no type lets the browser fall back to
       // the proxy's response Content-Type, keeping grid render O(buckets).
-      if (!asset.needsDetail) source.type = await getVideoContentType(asset)
+      if (!asset.needsDetail && probeVideoTypes) source.type = await getVideoContentType(asset)
       videoData = JSON.stringify({
         source: [source],
         attributes: {

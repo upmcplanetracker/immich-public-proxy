@@ -53,6 +53,7 @@ describe('fileType', () => {
     expect(fileType('IMG_0042.HEIC', '')).toBe('image/heic')
     expect(fileType('DSC_0001.NEF', '')).toBe('image/x-nikon-nef')
     expect(isUploadableType(fileType('clip.mts', ''))).toBe(true)
+    for (const name of ['a.jpg', 'a.3FR', 'a.x3f', 'a.mp4', 'a.3gp', 'a.wmv']) expect(isUploadableType(fileType(name, ''))).toBe(true)
   })
 
   it('gives up on an unknown extension, so the client refuses the file', () => {
