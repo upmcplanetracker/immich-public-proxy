@@ -6,6 +6,7 @@ import type { GalleryItem } from '../shared/types.js'
 import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
 import { state } from './state.js'
+import { stillUnlocked } from './unlock.js'
 
 /**
  * Activate selection mode. Tiles show their checkmark control, the bottom
@@ -119,6 +120,7 @@ async function downloadSelectedFiles () {
   const run = { started: 0, total: items.length }
   state.savingFiles = run
   updateSelectionUI()
+  if (!await stillUnlocked()) return
   await saveFiles(items, {
     save: saveItem,
     onProgress: started => {
@@ -158,7 +160,9 @@ function shareSelected () {
     share: files => navigator.share({ files }),
     canShareNow: () => !!navigator.userActivation?.isActive,
     onChange: updateSelectionUI,
-    onDone: leftOut => {
+    onDone: async leftOut => {
+      if (leftOut.length > 0 && !await stillUnlocked()) return
+      if (state.shareRun !== run) return
       state.shareRun = null
       if (leftOut.length > 0) selectOnly(leftOut)
       updateSelectionUI()
@@ -184,8 +188,8 @@ function selectOnly (items: GalleryItem[]) {
  * downloads the asset directly (no one-entry zip); two or more selections
  * POST to /share/:key/download and the server streams a zip back.
  */
-function downloadSelected () {
-  if (state.selected.size === 0) return
+async function downloadSelected () {
+  if (state.selected.size === 0 || !await stillUnlocked()) return
   // Single selection: download the file directly so the user gets the image
   // (or video) instead of a one-entry zip.
   if (state.selected.size === 1) {

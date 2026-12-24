@@ -21,6 +21,7 @@ export interface GalleryProps {
   metadataConfig: MetadataConfig
   groupByDate: GroupByDateMode | false
   metaBase?: string
+  passwordProtected?: boolean
   // The upload service's page for this share, when it accepts uploads
   uploadLink?: string
   // Set when the upload service is assumed rather than configured: the button
@@ -35,7 +36,8 @@ export function Gallery (props: GalleryProps) {
     lightboxConfig: props.lightboxConfig,
     metadataConfig: props.metadataConfig,
     groupByDate: props.groupByDate,
-    metaBase: props.metaBase
+    metaBase: props.metaBase,
+    passwordProtected: props.passwordProtected
   })
   const firstItem = props.items[0]
   // og:image prefers the album cover (passed via props); for videos, previewUrl
