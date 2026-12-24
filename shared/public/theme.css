@@ -170,8 +170,6 @@ html, body {
 
 .source-link {
   padding: 16px var(--gutter) 24px;
-  text-align: center;
-  font-size: 12px;
 }
 
 .source-link a {

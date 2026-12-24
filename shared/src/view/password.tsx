@@ -1,3 +1,5 @@
+import { SourceLink } from './source'
+
 interface PasswordProps {
   shareKey: string
   notifyInvalidPassword: boolean
@@ -48,6 +50,7 @@ export function Password ({ shareKey, notifyInvalidPassword, basePath = '', shar
             <div></div>
           </div>
         </main>
+        <SourceLink/>
         <script src={basePath + '/share/static/unlock.js'}/>
       </body>
     </html>

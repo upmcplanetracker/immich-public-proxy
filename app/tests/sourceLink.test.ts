@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { renderPage, SOURCE_URL } from '@ipp/core'
+import { Password, renderPage, SOURCE_URL } from '@ipp/core'
 import { h } from 'preact'
 import { Gallery, GalleryProps } from '../src/view/gallery'
 
@@ -21,5 +21,9 @@ const props: GalleryProps = {
 describe('source code link', () => {
   it('is on the gallery page, whatever else the page shows', () => {
     expect(renderPage(h(Gallery, props))).toContain(`<a href="${SOURCE_URL}"`)
+  })
+
+  it('is on the password page', () => {
+    expect(renderPage(h(Password, { shareKey: 'k', notifyInvalidPassword: false }))).toContain(`<a href="${SOURCE_URL}"`)
   })
 })

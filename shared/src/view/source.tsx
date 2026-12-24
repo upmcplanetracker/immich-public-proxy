@@ -7,7 +7,7 @@ export const SOURCE_URL = 'https://github.com/upmcplanetracker/immich-public-pro
  */
 export function SourceLink () {
   return (
-    <footer class="source-link">
+    <footer class="source-link" style="text-align: center; font-size: 12px">
       <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer">Source code (AGPL-3.0)</a>
     </footer>
   )
