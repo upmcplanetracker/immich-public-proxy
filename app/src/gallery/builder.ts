@@ -157,6 +157,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
     },
     groupByDate,
     metaBase,
+    pageSize: getNumericConfigOption('ipp.gallery.pageSize', 100),
     passwordProtected: !!share.password || undefined,
     uploadLink: uploadLink(share),
     uploadHealthcheck: uploadHealthcheck()

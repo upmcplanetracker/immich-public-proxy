@@ -88,6 +88,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_GALLERY_EXPIRY_DATE_LOCALE` | *(empty)* | locale code \| empty | IPP | dayjs locale code for named date tokens (e.g. de, fr, en-gb). Empty = English. |
 | `IPP_GALLERY_SHOW_DOWNLOAD_ZIP` | `true` | true \| false | IPP | Show the "download all" (zip) and multi-select (zip, separate files, or share on phones) download buttons (needs downloads allowed). |
 | `IPP_GALLERY_GROUP_BY_DATE` | `false` | false \| month \| day | IPP | Group gallery thumbnails under date headers. |
+| `IPP_GALLERY_PAGE_SIZE` | `100` | 0 \| 25 \| 50 \| 100 \| 200 | IPP | Photos per gallery page until the visitor picks another number below the grid. 0 = all on one page. |
 | `IPP_GALLERY_SINGLE_IMAGE` | `false` | true \| false | IPP | Show a gallery page for a single-image share instead of the image file. |
 | `IPP_GALLERY_SINGLE_VIDEO` | `true` | true \| false | IPP | Show a gallery page for a single-video share instead of the video file. |
 | `IPP_GALLERY_SINGLE_ITEM_AUTO_OPEN` | `true` | true \| false | IPP | Open the lightbox automatically on single-item gallery pages. |

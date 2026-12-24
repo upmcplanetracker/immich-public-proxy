@@ -77,6 +77,44 @@
   }
 }
 
+/* ===== Page bar below the grid ===== */
+
+#pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 24px;
+  padding: 16px var(--gutter) 24px;
+  color: var(--color-fg);
+  font-size: 14px;
+}
+
+#pager[hidden],
+#pager-nav[hidden] {
+  display: none;
+}
+
+#pager-nav {
+  display: flex;
+  align-items: center;
+}
+
+#pager-status {
+  padding: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#pager select {
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-fg) 25%, transparent);
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: inherit;
+  /* Below 16px, iOS zooms the page when it opens */
+  font-size: 16px;
+}
+
 /* ===== Selection mode (checkmark + selected state) ===== */
 
 .tile-check {
