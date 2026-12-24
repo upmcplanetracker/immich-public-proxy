@@ -338,7 +338,7 @@ export const OPTIONS: readonly OptionDef[] = [
   option('ipp.gallery.expiryDateLocale', '', 'locale code | empty', parseLocale, {
     app: 'ipp', description: 'dayjs locale code for named date tokens (e.g. de, fr, en-gb). Empty = English.'
   }),
-  bool('ipp.gallery.showDownloadZip', true, 'Show the "download all" (zip) and multi-select (zip or separate files) download buttons (needs downloads allowed).'),
+  bool('ipp.gallery.showDownloadZip', true, 'Show the "download all" (zip) and multi-select (zip, separate files, or share on phones) download buttons (needs downloads allowed).'),
   option('ipp.gallery.groupByDate', false, 'false | month | day', parseGroupByDate, {
     app: 'ipp', description: 'Group gallery thumbnails under date headers.'
   }),

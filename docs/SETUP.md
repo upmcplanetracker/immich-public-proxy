@@ -22,6 +22,9 @@ Deployment, sharing and development notes. The full list of environment variable
   - `nosniff`, `Referrer-Policy: same-origin` and framing protection.
   - Dependencies patched.
 - **Download selected items as separate files**, not only as a zip.
+- **Share button on phones** for the selected items. It opens the phone's share sheet, which on an iPhone can save them
+  straight to Photos. It needs HTTPS and a browser that can share files. Android browsers based on Chromium take at
+  most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor

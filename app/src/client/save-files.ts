@@ -9,6 +9,9 @@ import type { GalleryItem } from '../shared/types.js'
  */
 export const SAVE_INTERVAL_MS = 500
 
+/** More separate files than this and the visitor is asked first. */
+export const CONFIRM_FILES = 50
+
 export interface SaveFilesHooks {
   /** Start one download */
   save: (item: GalleryItem) => void
