@@ -4,6 +4,7 @@
 
 import type { GalleryItem } from '../shared/types.js'
 import { SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
+import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
 import { state } from './state.js'
 
 /**
@@ -30,6 +31,7 @@ export function exitSelectMode () {
   for (const a of state.renderedTiles.values()) a.classList.remove('selected')
   state.selected.clear()
   state.savingFiles = null
+  cancelShare()
   if (state.container) state.container.classList.remove('select-mode')
   if (state.toolbarEl) state.toolbarEl.hidden = true
   updateSelectionUI()
@@ -41,6 +43,7 @@ export function exitSelectMode () {
  * mode automatically when the last item is deselected.
  */
 export function toggleSelection (id: string) {
+  cancelShare()
   if (state.selected.has(id)) state.selected.delete(id)
   else state.selected.add(id)
   const idx = state.items.findIndex(it => it.id === id)
@@ -51,14 +54,25 @@ export function toggleSelection (id: string) {
   else updateSelectionUI()
 }
 
+/** The toolbar's text: what is running, else how much is selected. */
+function selectionStatus (): string {
+  if (state.savingFiles) return 'Saving ' + state.savingFiles.started + '/' + state.savingFiles.total
+  if (state.shareRun?.phase === 'loading') return 'Loading ' + state.shareRun.loaded + '/' + state.shareRun.items.length
+  if (state.shareRun?.phase === 'ready') return 'Tap Share'
+  return state.selected.size + ' selected'
+}
+
 function updateSelectionUI () {
   if (state.countEl) {
-    state.countEl.textContent = state.savingFiles
-      ? 'Saving ' + state.savingFiles.started + '/' + state.savingFiles.total
-      : state.selected.size + ' selected'
+    state.countEl.textContent = selectionStatus()
   }
+  const sharing = state.shareRun?.phase
   for (const btn of [state.downloadBtn, state.downloadFilesBtn]) {
-    if (btn) btn.disabled = state.selected.size === 0 || !!state.savingFiles
+    if (btn) btn.disabled = state.selected.size === 0 || !!state.savingFiles || sharing === 'loading' || sharing === 'sharing'
+  }
+  if (state.shareBtn) {
+    state.shareBtn.disabled = state.selected.size === 0 || !!state.savingFiles || sharing === 'loading' || sharing === 'sharing'
+    state.shareBtn.classList.toggle('ready', sharing === 'ready')
   }
   if (state.selectAllBtn) {
     state.selectAllBtn.textContent =
@@ -67,6 +81,7 @@ function updateSelectionUI () {
 }
 
 function selectAllOrNone () {
+  cancelShare()
   if (state.selected.size === state.items.length) {
     // Deselect all but keep select mode active; also stops a running download
     state.savingFiles = null
@@ -117,6 +132,52 @@ async function downloadSelectedFiles () {
   updateSelectionUI()
 }
 
+/** Stop a running share. The caller updates the toolbar. */
+function cancelShare () {
+  state.shareRun?.cancel()
+  state.shareRun = null
+}
+
+/**
+ * Share the selection through the phone's share sheet, or open the sheet for
+ * a batch that is waiting for this tap. Items that couldn't be shared stay
+ * selected, ready for a download button.
+ */
+function shareSelected () {
+  if (state.shareRun) {
+    state.shareRun.tap()
+    return
+  }
+  const items = state.items.filter(it => state.selected.has(it.id))
+  if (items.length === 0 || state.savingFiles) return
+  const run = new ShareRun(items, {
+    // Only Chromium has userAgentData
+    limits: shareLimits('userAgentData' in navigator),
+    load: loadShareFile,
+    share: files => navigator.share({ files }),
+    canShareNow: () => !!navigator.userActivation?.isActive,
+    onChange: updateSelectionUI,
+    onDone: leftOut => {
+      state.shareRun = null
+      if (leftOut.length > 0) selectOnly(leftOut)
+      updateSelectionUI()
+      if (leftOut.length > 0) {
+        window.alert(leftOut.length + (leftOut.length === 1 ? ' file' : ' files') +
+          ' could not be shared from this browser. Still selected, so you can use a download button instead.')
+      }
+    }
+  })
+  state.shareRun = run
+  run.start()
+}
+
+/** Replace the selection with these items. */
+function selectOnly (items: GalleryItem[]) {
+  state.selected.clear()
+  for (const item of items) state.selected.add(item.id)
+  for (const [index, tile] of state.renderedTiles) tile.classList.toggle('selected', state.selected.has(state.items[index].id))
+}
+
 /**
  * Send the current selection to the download endpoint. A single selection
  * downloads the asset directly (no one-entry zip); two or more selections
@@ -150,7 +211,7 @@ function downloadSelected () {
 
 /**
  * Look up the selection toolbar in the DOM and wire its buttons (cancel,
- * select-all, both downloads). Called once at init time. If the toolbar element
+ * select-all, share, both downloads). Called once at init time. If the toolbar element
  * isn't on the page (the share doesn't allow downloads), this short-circuits
  * and selection-related code paths never activate.
  */
@@ -163,6 +224,11 @@ export function setupToolbar () {
   state.cancelBtn = document.getElementById('select-cancel') as HTMLButtonElement | null
   state.downloadBtn = document.getElementById('select-download') as HTMLButtonElement | null
   state.downloadFilesBtn = document.getElementById('select-download-files') as HTMLButtonElement | null
+  state.shareBtn = document.getElementById('select-share') as HTMLButtonElement | null
+  if (state.shareBtn && canShareFiles()) {
+    state.shareBtn.hidden = false
+    state.shareBtn.addEventListener('click', shareSelected)
+  }
   if (state.cancelBtn) state.cancelBtn.addEventListener('click', exitSelectMode)
   if (state.selectAllBtn) state.selectAllBtn.addEventListener('click', selectAllOrNone)
   if (state.downloadBtn) state.downloadBtn.addEventListener('click', downloadSelected)

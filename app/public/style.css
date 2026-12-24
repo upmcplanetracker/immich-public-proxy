@@ -243,6 +243,16 @@
   outline: none;
 }
 
+.toolbar-btn[hidden] {
+  display: none;
+}
+
+/* The files are loaded and the share sheet needs one more tap */
+#select-share.ready {
+  background-color: var(--color-primary);
+  color: #fff;
+}
+
 .toolbar-btn:disabled {
   opacity: 0.4;
   cursor: default;
@@ -292,6 +302,21 @@
   .toolbar-btn-text {
     padding: 6px 12px;
     font-size: 13px;
+  }
+}
+
+/* Room for the share button next to the other two */
+@media (max-width: 420px) {
+  #select-toolbar:has(#select-share:not([hidden])) {
+    gap: 0;
+    padding: 0 4px;
+  }
+  #select-toolbar:has(#select-share:not([hidden])) #select-count {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  #select-toolbar:has(#select-share:not([hidden])) .toolbar-btn-text {
+    padding: 6px;
   }
 }
 
