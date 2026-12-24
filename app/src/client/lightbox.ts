@@ -167,6 +167,14 @@ function recordAndRefresh (content: any) { // eslint-disable-line @typescript-es
   }
 }
 
+// Must agree with .pswp__caption
+const CAPTION_HEIGHT = 56
+
+/** The strip an iPhone keeps for its home indicator, in pixels. */
+function safeAreaBottom (): number {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom')) || 0
+}
+
 /**
  * Construct the PhotoSwipe lightbox, register its UI elements, set up hash
  * navigation, and call `init()`. Reads config from `state.lightboxConfig`
@@ -186,7 +194,7 @@ export function initLightbox () {
   const showCaption = !!state.metadataConfig.descriptionInCaption
   const basePadding = {
     top: 0,
-    bottom: showCaption ? 56 : 0,
+    bottom: showCaption ? CAPTION_HEIGHT : 0,
     left: 0,
     right: 0,
     ...configPadding
@@ -215,6 +223,8 @@ export function initLightbox () {
     // instead, so we leave padding alone there.
     paddingFn: () => ({
       ...basePadding,
+      // The caption sits above the home indicator (style.css), and the photo above the caption
+      bottom: basePadding.bottom + (showCaption ? safeAreaBottom() : 0),
       right: state.sidebarOpen && window.innerWidth >= MOBILE_BREAKPOINT
         ? SIDEBAR_WIDTH + basePadding.right
         : basePadding.right

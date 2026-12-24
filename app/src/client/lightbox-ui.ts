@@ -2,9 +2,10 @@
 // share and download buttons, fullscreen toggle, motion photo toggle. Each is gated by
 // config or feature detection. The info sidebar lives in `sidebar.ts`.
 
-import { browserShareHooks, canShareFiles, ShareRun } from './share-files.js'
+import { browserShareHooks, canShareFiles, ShareRun, tooLargeText } from './share-files.js'
 import { state } from './state.js'
 import { stillUnlocked } from './unlock.js'
+import type { GalleryItem } from '../shared/types.js'
 import {
   ICON_BACK,
   ICON_DOWNLOAD,
@@ -134,6 +135,9 @@ export function registerCaption (lightbox: LightboxInstance) {
   })
 }
 
+// Items found too large only once their download was asked for, as Immich hadn't given their size
+const foundTooLarge = new WeakSet<GalleryItem>()
+
 /**
  * Register the share button, which hands the open photo or video to the
  * phone's share sheet. Skipped where the browser can't share files. Like the
@@ -141,6 +145,7 @@ export function registerCaption (lightbox: LightboxInstance) {
  *
  * A file that takes long to load needs a second tap (see ShareRun); the hint
  * under the button says so. Moving to another slide or closing drops the file.
+ * For a file over the limit the button is dimmed, and a tap says why.
  */
 export function registerShareButton (lightbox: LightboxInstance) {
   if (!canShareFiles()) return
@@ -151,17 +156,31 @@ export function registerShareButton (lightbox: LightboxInstance) {
       isButton: true,
       html: ICON_SHARE + '<span class="ipp-share__hint"></span>',
       onInit: (el: HTMLElement, pswp: PswpInstance) => {
+        const hooks = browserShareHooks()
         let run: ShareRun | null = null
+        let explaining = false
+
+        const tooLarge = (item: GalleryItem | undefined) =>
+          !!item && ((item.downloadBytes ?? 0) > hooks.limits.maxFileBytes || foundTooLarge.has(item))
+
+        const hintText = () => {
+          if (run?.phase === 'loading') return 'Loading' + (run.percent ? ' ' + run.percent + '%' : '')
+          if (run?.phase === 'ready') return 'Tap again to share'
+          return explaining ? tooLargeText(hooks.limits) + '. Use the download button.' : ''
+        }
 
         const update = () => {
           const loading = run?.phase === 'loading'
           const ready = run?.phase === 'ready'
-          el.hidden = !state.items[pswp.currIndex]?.downloadUrl
+          const item = state.items[pswp.currIndex]
+          const blocked = tooLarge(item)
+          el.hidden = !item?.downloadUrl
+          el.classList.toggle('ipp-share--blocked', blocked)
           el.classList.toggle('ipp-share--loading', loading)
           el.classList.toggle('ipp-share--ready', ready)
           const hint = el.querySelector('.ipp-share__hint')
-          if (hint) hint.textContent = loading ? 'Loading' : ready ? 'Tap again to share' : ''
-          const label = ready ? 'Tap again to share' : 'Share or save to Photos'
+          if (hint) hint.textContent = hintText()
+          const label = ready ? 'Tap again to share' : blocked ? tooLargeText(hooks.limits) : 'Share or save to Photos'
           el.setAttribute('aria-label', label)
           el.setAttribute('title', label)
           el.setAttribute('aria-busy', String(loading))
@@ -170,6 +189,7 @@ export function registerShareButton (lightbox: LightboxInstance) {
         const reset = () => {
           run?.cancel()
           run = null
+          explaining = false
           update()
         }
 
@@ -180,17 +200,25 @@ export function registerShareButton (lightbox: LightboxInstance) {
           }
           const item = state.items[pswp.currIndex]
           if (!item?.downloadUrl) return
-          const hooks = browserShareHooks()
+          if (tooLarge(item)) {
+            explaining = !explaining
+            update()
+            return
+          }
           const current = new ShareRun([item], {
             ...hooks,
             // A dismissed sheet ends it: for one file there is no batch to keep asking about
             share: files => hooks.share(files).catch(e => { if (e?.name !== 'AbortError') throw e }),
             onChange: update,
-            onDone: async leftOut => {
+            onDone: async (leftOut, tooLargeCount) => {
               if (leftOut.length > 0 && !await stillUnlocked()) return
               if (run !== current) return
               reset()
-              if (leftOut.length > 0) window.alert('This file could not be shared. Try the download button, or reload the page.')
+              if (tooLargeCount > 0) {
+                foundTooLarge.add(item)
+                explaining = true
+                update()
+              } else if (leftOut.length > 0) window.alert('This file could not be shared. Try the download button, or reload the page.')
             }
           })
           run = current
@@ -199,6 +227,8 @@ export function registerShareButton (lightbox: LightboxInstance) {
         pswp.on('change', reset)
         pswp.on('close', reset)
         update()
+        // A lazy album item's size arrives after open
+        state.slideRefreshers.push(update)
       }
     })
   })

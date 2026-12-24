@@ -155,6 +155,15 @@ export function resolveDownloadEndpoint (asset: Asset, immichAllowsOriginalDownl
 }
 
 /**
+ * Size in bytes of an asset's download, or undefined when Immich hasn't said
+ * or the download isn't the original file.
+ */
+export function downloadBytes (asset: Asset, immichAllowsOriginalDownload = true): number | undefined {
+  const { subpath } = resolveDownloadEndpoint(asset, immichAllowsOriginalDownload)
+  return (subpath === '/original' && asset.exifInfo?.fileSizeInByte) || undefined
+}
+
+/**
  * The one place that maps a (clamped) ImageSize onto a concrete Immich path,
  * and the only place that knows `fullsize` is per-asset.
  */

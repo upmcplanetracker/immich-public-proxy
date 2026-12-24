@@ -45,6 +45,8 @@ export interface GalleryItem {
   fullUrl?: string
   thumbnailUrl: string
   downloadUrl?: string
+  // Size of the file behind downloadUrl, where Immich says; too large ones can't be shared
+  downloadBytes?: number
   // Pre-stringified JSON describing the video source (used to build a <video>
   // element for video slides in the PhotoSwipe lightbox)
   videoData?: string
@@ -82,6 +84,7 @@ export interface AssetMetadata {
   description?: string
   panorama?: boolean
   downloadFilename?: string
+  downloadBytes?: number
 }
 
 export interface LightboxConfig {

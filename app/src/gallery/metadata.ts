@@ -1,7 +1,9 @@
 import { Asset, getConfigOption, SharedLink } from '@ipp/core'
 import { AssetMetadata } from '../shared/types'
+import { canDownload } from '../share'
 import { isPanorama, pickExif } from './exif'
 import { downloadFilename, findPositionInShare } from './filename'
+import { downloadBytes } from './sizing'
 
 /**
  * Build the on-demand metadata payload for a single asset, served by the
@@ -28,6 +30,7 @@ export function buildAssetMetadata (asset: Asset, share: SharedLink): AssetMetad
     exif: shareMetadataAllowed ? pickExif(asset) : undefined,
     description,
     panorama: isPanorama(asset) || undefined,
-    downloadFilename: downloadFilename(asset, findPositionInShare(share, asset.id))
+    downloadFilename: downloadFilename(asset, findPositionInShare(share, asset.id)),
+    downloadBytes: canDownload(share) ? downloadBytes(asset, share.allowDownload !== false) : undefined
   }
 }

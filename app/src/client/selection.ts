@@ -5,7 +5,7 @@
 import type { GalleryItem } from '../shared/types.js'
 import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { archiveFormat, setupArchiveFormat } from './archive-format.js'
-import { browserShareHooks, canShareFiles, ShareRun } from './share-files.js'
+import { browserShareHooks, canShareFiles, ShareRun, tooLargeText } from './share-files.js'
 import { nextSelectStep, SELECT_LABELS, selectionNote } from './selection-text.js'
 import type { SelectionCounts } from './selection-text.js'
 import { state } from './state.js'
@@ -61,7 +61,10 @@ export function toggleSelection (id: string) {
 /** The toolbar's text: what is running, else how much is selected. */
 function selectionStatus (): string {
   if (state.savingFiles) return 'Saving ' + state.savingFiles.started + '/' + state.savingFiles.total
-  if (state.shareRun?.phase === 'loading') return 'Loading ' + state.shareRun.loaded + '/' + state.shareRun.items.length
+  if (state.shareRun?.phase === 'loading') {
+    const { loaded, items, percent } = state.shareRun
+    return 'Loading ' + loaded + '/' + items.length + (percent ? ' (' + percent + '%)' : '')
+  }
   if (state.shareRun?.phase === 'ready') return 'Tap Share'
   return state.selected.size + ' selected'
 }
@@ -186,10 +189,11 @@ function shareSelected () {
   }
   const items = state.items.filter(it => state.selected.has(it.id))
   if (items.length === 0 || state.savingFiles) return
+  const hooks = browserShareHooks()
   const run = new ShareRun(items, {
-    ...browserShareHooks(),
+    ...hooks,
     onChange: updateSelectionUI,
-    onDone: async leftOut => {
+    onDone: async (leftOut, tooLarge) => {
       if (leftOut.length > 0 && !await stillUnlocked()) return
       if (state.shareRun !== run) return
       state.shareRun = null
@@ -197,7 +201,8 @@ function shareSelected () {
       updateSelectionUI()
       if (leftOut.length > 0) {
         window.alert(leftOut.length + (leftOut.length === 1 ? ' file' : ' files') +
-          ' could not be shared. Still selected: try a download button, or reload the page.')
+          ' could not be shared. Still selected: try a download button, or reload the page.' +
+          (tooLarge > 0 ? '\n\n' + tooLargeText(hooks.limits) + ': ' + tooLarge : ''))
       }
     }
   })
@@ -249,6 +254,22 @@ async function downloadSelected () {
 }
 
 /**
+ * Show the header's "Select" button on touch screens, where nothing else says
+ * that holding a photo selects it. With a mouse, hovering shows the checkmarks.
+ */
+function setupSelectButton () {
+  const button = document.getElementById('select-start')
+  if (!button || state.items.length < 2 || !window.matchMedia('(hover: none)').matches) return
+  button.hidden = false
+  // The header may exist only for this button
+  document.getElementById('header')?.removeAttribute('hidden')
+  button.addEventListener('click', () => {
+    enterSelectMode()
+    updateSelectionUI()
+  })
+}
+
+/**
  * Look up the selection toolbar in the DOM and wire its buttons (cancel,
  * select-all, share, both downloads). Called once at init time. If the toolbar element
  * isn't on the page (the share doesn't allow downloads), this short-circuits
@@ -269,6 +290,7 @@ export function setupToolbar () {
     state.shareBtn.hidden = false
     state.shareBtn.addEventListener('click', shareSelected)
   }
+  setupSelectButton()
   if (state.cancelBtn) state.cancelBtn.addEventListener('click', exitSelectMode)
   if (state.selectAllBtn) state.selectAllBtn.addEventListener('click', selectMoreOrNone)
   document.getElementById('select-none')?.addEventListener('click', deselectAll)

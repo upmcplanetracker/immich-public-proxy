@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AssetType } from '@ipp/core'
 import type { Asset } from '@ipp/core'
 import { ImageSize } from '../src/types'
-import { isVideoAsset, resolveDownloadEndpoint, resolveImageEndpoint, requiresOriginal } from '../src/gallery/sizing'
+import { downloadBytes, isVideoAsset, resolveDownloadEndpoint, resolveImageEndpoint, requiresOriginal } from '../src/gallery/sizing'
 
 /*
   resolveImageEndpoint reads `ipp.maxDownloadQuality` and `ipp.maxZoomQuality`
@@ -179,5 +179,22 @@ describe('download endpoint', () => {
     cfg['ipp.maxDownloadQuality'] = 'preview'
     expect(resolveDownloadEndpoint(gif, true).subpath).toBe('/original')
     expect(resolveDownloadEndpoint(gif, false).sizeQueryParam).toBe('preview')
+  })
+})
+
+describe('downloadBytes', () => {
+  const sized = (a: Asset) => ({ ...a, exifInfo: { fileSizeInByte: 1234 } })
+
+  it('is the original size when the original is what downloads', () => {
+    expect(downloadBytes(sized(video))).toBe(1234)
+    expect(downloadBytes(sized(heic))).toBe(1234)
+  })
+
+  it('is unknown when Immich gave no size, or something smaller is served', () => {
+    expect(downloadBytes(video)).toBeUndefined()
+    // Immich refuses the original, so the playback file downloads
+    expect(downloadBytes(sized(video), false)).toBeUndefined()
+    cfg['ipp.maxDownloadQuality'] = 'preview'
+    expect(downloadBytes(sized(heic))).toBeUndefined()
   })
 })
