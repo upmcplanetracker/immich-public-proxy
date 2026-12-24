@@ -31,6 +31,8 @@ Deployment, sharing and development notes. The full list of environment variable
 - **Archive uploads.** The upload page takes `.zip`, `.tar`, `.tar.gz` and `.gz`, and sends the photos and videos inside.
   The visitor's browser does the unpacking, so the server never opens an archive. Each photo counts towards
   `IPP_UPLOAD_RATE_LIMIT` (60 a minute by default), so raise that for large archives.
+- **Immich 3.0 and newer.** Nothing IPP calls is among what Immich 4.0 marks for removal in 5.0. Immich calls the timeline
+  endpoints, which list an album's photos, internal, so those can still change without notice.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor
