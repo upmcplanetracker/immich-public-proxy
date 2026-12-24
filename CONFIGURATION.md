@@ -116,6 +116,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_UPLOAD_FILENAME_PREFIX` | `ipp_upload_` | text | Upload | Prefix added to every stored filename. |
 | `IPP_UPLOAD_NOTICE` | `Uploaded photos may not appear in the gallery immediately.` | text | Upload | Text shown below the upload area. Empty hides it. |
 | `IPP_UPLOAD_ASK_NAME` | `true` | true \| false | Upload | Show the optional "Your name" field; the name goes into the stored filename. |
+| `IPP_UPLOAD_ARCHIVES` | `true` | true \| false | Upload | Let visitors send a .zip, .tar, .tar.gz or .gz. Their browser unpacks it and sends the photos and videos one by one, under the same limits. |
 | `IPP_UPLOAD_FIELD_SEPARATOR` | `,` | text | Upload | Single character that ends each visitor field in a stored filename. |
 | `IPP_UPLOAD_NOTIFY_URL` | *(empty)* | http(s) URL \| empty | Upload | URL that receives a JSON POST per stored file. Empty = off. A login goes in IPP_UPLOAD_NOTIFY_HEADERS, not in the URL. |
 | `IPP_UPLOAD_NOTIFY_HEADERS` | `{}` | JSON object | Upload | Extra headers for notifications, e.g. {"Authorization": "Bearer ..."}. |

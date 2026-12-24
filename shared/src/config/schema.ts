@@ -375,6 +375,7 @@ export const OPTIONS: readonly OptionDef[] = [
   str('ipp.upload.filenamePrefix', 'ipp_upload_', 'Prefix added to every stored filename.', undefined, 'upload'),
   str('ipp.upload.notice', 'Uploaded photos may not appear in the gallery immediately.', 'Text shown below the upload area. Empty hides it.', undefined, 'upload'),
   bool('ipp.upload.askName', true, 'Show the optional "Your name" field; the name goes into the stored filename.', 'upload'),
+  bool('ipp.upload.archives', true, 'Let visitors send a .zip, .tar, .tar.gz or .gz. Their browser unpacks it and sends the photos and videos one by one, under the same limits.', 'upload'),
   str('ipp.upload.fieldSeparator', ',', 'Single character that ends each visitor field in a stored filename.', undefined, 'upload'),
   option('ipp.upload.notifyUrl', '', 'http(s) URL | empty', parseWebhookUrl, {
     app: 'upload', secret: true, description: 'URL that receives a JSON POST per stored file. Empty = off. A login goes in IPP_UPLOAD_NOTIFY_HEADERS, not in the URL.'

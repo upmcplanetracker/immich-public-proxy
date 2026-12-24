@@ -28,6 +28,9 @@ Deployment, sharing and development notes. The full list of environment variable
 - **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
   choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one.
 - **Download as `.zip`, `.tar` or `.tar.gz`.** `IPP_DOWNLOAD_FORMATS` sets which are offered and the default.
+- **Archive uploads.** The upload page takes `.zip`, `.tar`, `.tar.gz` and `.gz`, and sends the photos and videos inside.
+  The visitor's browser does the unpacking, so the server never opens an archive. Each photo counts towards
+  `IPP_UPLOAD_RATE_LIMIT` (60 a minute by default), so raise that for large archives.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor

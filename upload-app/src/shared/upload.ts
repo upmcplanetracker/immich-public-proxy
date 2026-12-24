@@ -7,6 +7,12 @@
 export const UPLOAD_ACCEPT = 'image/*,video/*'
 
 /**
+ * `accept` for the archive picker. A picker of its own, because any other type
+ * beside photos and videos makes Android open its file browser, not the camera roll.
+ */
+export const ARCHIVE_ACCEPT = '.zip,.tar,.tgz,.gz,application/zip,application/x-zip-compressed,application/x-tar,application/gzip,application/x-gzip'
+
+/**
  * Whether a file of this media type may be sent. Any image or video except
  * SVG, the one image type a browser may execute. Immich types an asset by its
  * extension and refuses anything outside its own list, so the finer check is
@@ -135,6 +141,8 @@ export interface UploadPageConfig {
   title: string
   /** Whether the page has a name field, sent with each file as `uploader`. */
   askName: boolean
+  /** Whether the page unpacks archives and sends the photos in them. */
+  archives: boolean
 }
 
 /** Success body of `POST <share>/upload`. */

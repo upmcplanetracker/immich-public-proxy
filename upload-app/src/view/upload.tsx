@@ -1,6 +1,6 @@
 import { jsonForInlineScript, ThemeScript } from '@ipp/core'
 import { ICON_ARROW_LEFT, ICON_CLOUD_UPLOAD } from '../shared/icons'
-import { UPLOAD_ACCEPT, UploadPageConfig } from '../shared/upload'
+import { ARCHIVE_ACCEPT, UPLOAD_ACCEPT, UploadPageConfig } from '../shared/upload'
 import { ASSET_VERSION } from '../version'
 
 export interface UploadPageProps {
@@ -63,8 +63,12 @@ export function UploadPage ({ config, basePath, galleryLink, notice }: UploadPag
             <span class="upload-placeholder-title">Add photos</span>
             <span class="upload-placeholder-text">Choose photos and videos<span class="upload-drop-hint">, or drop them here</span></span>
           </button>
+          {config.archives && (
+            <button id="upload-choose-archive" type="button" class="upload-archive">Or choose an archive (.zip, .tar, .tar.gz)</button>
+          )}
           {notice && <p class="upload-notice">{notice}</p>}
           <input id="upload-input" type="file" multiple accept={UPLOAD_ACCEPT} hidden/>
+          {config.archives && <input id="upload-archive-input" type="file" multiple accept={ARCHIVE_ACCEPT} hidden/>}
           <section id="upload-panel" hidden aria-live="polite" aria-label="Uploads">
             <p id="upload-progress"></p>
             <p id="upload-counts"></p>

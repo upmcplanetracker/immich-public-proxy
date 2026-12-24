@@ -37,7 +37,7 @@ import {
   title,
   unlockHandler
 } from '@ipp/core'
-import { askName, chunkSize, galleryUrl, maxFileSize, uploadNotice } from './config'
+import { acceptArchives, askName, chunkSize, galleryUrl, maxFileSize, uploadNotice } from './config'
 import { createChunkedReceiver, createChunkedUploads } from './chunked'
 import { uploadAllowed } from './gate'
 import { createUploadAdmission, createUploadReceiver, refuse } from './receive'
@@ -182,7 +182,8 @@ router.get('/:shareType/:key', shareTypeParam, decodeCookie, asyncHandler(async 
       maxFileSize: maxFileSize(),
       chunkSize: chunkBytes,
       title: title(resolved.link),
-      askName: askName()
+      askName: askName(),
+      archives: acceptArchives()
     },
     basePath: req.baseUrl,
     galleryLink: gallery && `${gallery}/${req.params.shareType}/${encodeURIComponent(key)}`,
