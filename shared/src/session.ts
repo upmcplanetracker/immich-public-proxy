@@ -1,4 +1,5 @@
 import cookieSession from 'cookie-session'
+import { createHash } from 'crypto'
 import { NextFunction, Request, Response } from 'express-serve-static-core'
 import { decrypt, encrypt, sessionKey } from './encrypt'
 import { isKey } from './immich/client'
@@ -23,16 +24,7 @@ declare module 'express-serve-static-core' {
 /** How long an unlock lasts before the visitor has to enter the password again. */
 const UNLOCK_TTL_MS = 60 * 60 * 1000
 
-/**
- * Most unlocks one cookie holds. Each is ~250 bytes; browsers drop a cookie
- * over 4 KB outright, which would silently lock every share again.
- */
-export const MAX_UNLOCKS = 12
-
-/**
- * Longest cookie value to send. Long passwords can pass the browsers' 4 KB
- * limit with fewer than `MAX_UNLOCKS` entries.
- */
+/** Longest cookie value to send; browsers drop a cookie over 4 KB. */
 const MAX_COOKIE_LENGTH = 4000
 
 /** Longest password the unlock form accepts; anything longer is not a share password. */
@@ -78,7 +70,7 @@ export function sessionMiddleware ({ name, path = '/' }: SessionOptions) {
 }
 
 /** A decrypted unlock entry, or undefined when the entry is missing, tampered with or expired. */
-function readUnlock (entry: unknown, now = Date.now()): { password: string, expires: number } | undefined {
+function readUnlock (entry: unknown, now = Date.now()): Unlock | undefined {
   if (!entry || typeof entry !== 'object') return undefined
   const { iv, cr, tag } = entry as Record<string, unknown>
   try {
@@ -98,17 +90,75 @@ function readUnlock (entry: unknown, now = Date.now()): { password: string, expi
 export function decodeCookie (req: Request, _res: Response, next: NextFunction) {
   const shareKey = req.params.key
   if (typeof shareKey === 'string' && shareKey) {
-    const unlock = readUnlock(req.session?.[shareKey])
+    const unlock = unlockFor(req.session, shareKey)
     if (unlock) req.password = unlock.password
   }
   next()
 }
 
+interface Unlock { password: string, expires: number }
+
+/** What the session holds: each distinct password once, and which shares it opens, oldest first. */
+interface Unlocks {
+  passwords: Array<Unlock | undefined>
+  /** [share, index into `passwords`] */
+  shares: Array<[string, number]>
+}
+
+/**
+ * A share's name in the session. Short, so that many fit. If two ever shared
+ * one, Immich would refuse the wrong password and the visitor be asked again.
+ */
+function shareId (key: string): string {
+  return createHash('sha256').update(key).digest('base64url').slice(0, 8)
+}
+
+function loadUnlocks (session: Record<string, unknown> | null | undefined): Unlocks {
+  const now = Date.now()
+  const passwords = Array.isArray(session?.p) ? session.p.map(entry => readUnlock(entry, now)) : []
+  const shares = Array.isArray(session?.s)
+    ? session.s.filter((entry): entry is [string, number] => Array.isArray(entry) && typeof entry[0] === 'string' && !!passwords[entry[1]])
+    : []
+  return { passwords, shares }
+}
+
+function unlockFor (session: Record<string, unknown> | null | undefined, key: string): Unlock | undefined {
+  const { passwords, shares } = loadUnlocks(session)
+  const id = shareId(key)
+  const share = shares.find(([name]) => name === id)
+  return share && passwords[share[1]]
+}
+
+/**
+ * Write the unlocks back, without the passwords no share uses any more, and
+ * the oldest shares only as far as the cookie has room. A browser drops one
+ * over 4 KB outright, which would lock every share again.
+ */
+function saveUnlocks (session: Record<string, unknown>, { passwords, shares }: Unlocks) {
+  // Encrypted once: each encryption differs, and the loop only leaves some out
+  const encrypted = passwords.map(unlock => unlock && encrypt(JSON.stringify(unlock)))
+  for (const name of Object.keys(session)) delete session[name]
+  for (let left = shares; ; left = left.slice(1)) {
+    const used = [...new Set(left.map(([, index]) => index))]
+    session.p = used.map(index => encrypted[index])
+    session.s = left.map(([id, index]) => [id, used.indexOf(index)])
+    // cookie-session stores the session as base64-encoded JSON
+    const cookieLength = Math.ceil(Buffer.byteLength(JSON.stringify(session)) / 3) * 4
+    if (cookieLength <= MAX_COOKIE_LENGTH || left.length <= 1) return
+  }
+}
+
+/** Point `key` at a password, as the newest share. */
+function assign (unlocks: Unlocks, key: string, index: number) {
+  const id = shareId(key)
+  unlocks.shares = [...unlocks.shares.filter(([name]) => name !== id), [id, index]]
+}
+
 /**
  * Store a verified share password in the session cookie as an encrypted
  * payload which expires in 1 hour. After that time, the visitor will need to
- * provide the password again. Expired and unreadable entries are dropped, and
- * the cookie keeps only the newest `MAX_UNLOCKS`.
+ * provide the password again. Shares with the same password use one entry, so
+ * dozens fit, and entering it again renews it for all of them.
  *
  * The data is encrypted/decrypted on the server as a db-less way of
  * managing user session data. The data is provided to the server by the
@@ -116,34 +166,26 @@ export function decodeCookie (req: Request, _res: Response, next: NextFunction) 
  */
 export function storeUnlock (req: Request, key: string, password: string) {
   if (!req.session) return
-  req.session[key] = encrypt(JSON.stringify({ password, expires: Date.now() + UNLOCK_TTL_MS }))
-  pruneUnlocks(req.session)
-}
-
-/** Drop expired or unreadable unlocks, then all but the `MAX_UNLOCKS` that expire last. */
-function pruneUnlocks (session: Record<string, unknown>) {
-  const now = Date.now()
-  const live: Array<[string, number]> = []
-  for (const name of Object.keys(session)) {
-    const unlock = readUnlock(session[name], now)
-    if (unlock) live.push([name, unlock.expires])
-    else delete session[name]
-  }
-  live.sort((a, b) => b[1] - a[1])
-  for (const [name] of live.splice(MAX_UNLOCKS)) delete session[name]
-  // cookie-session stores the session as base64-encoded JSON
-  const cookieLength = () => Math.ceil(Buffer.byteLength(JSON.stringify(session)) / 3) * 4
-  while (live.length > 1 && cookieLength() > MAX_COOKIE_LENGTH) delete session[live.pop()![0]]
+  const unlocks = loadUnlocks(req.session)
+  let index = unlocks.passwords.findIndex(unlock => unlock?.password === password)
+  if (index === -1) index = unlocks.passwords.length
+  unlocks.passwords[index] = { password, expires: Date.now() + UNLOCK_TTL_MS }
+  assign(unlocks, key, index)
+  saveUnlocks(req.session, unlocks)
 }
 
 /**
- * Give `toKey` the same unlock as `fromKey`. Copying the encrypted entry
- * keeps its expiry, so a second key can't outlive the unlock it came from.
+ * Give `toKey` the same unlock as `fromKey`. Both use one entry, so a second
+ * key can't outlive the unlock it came from.
  */
 export function copyUnlock (req: Request, fromKey: string, toKey: string) {
-  if (fromKey === toKey || !req.session?.[fromKey]) return
-  req.session[toKey] = req.session[fromKey]
-  pruneUnlocks(req.session)
+  if (fromKey === toKey || !req.session) return
+  const unlocks = loadUnlocks(req.session)
+  const indexOf = (key: string) => unlocks.shares.find(([id]) => id === shareId(key))?.[1]
+  const index = indexOf(fromKey)
+  if (index === undefined || indexOf(toKey) === index) return
+  assign(unlocks, toKey, index)
+  saveUnlocks(req.session, unlocks)
 }
 
 /*
@@ -155,33 +197,77 @@ export function copyUnlock (req: Request, fromKey: string, toKey: string) {
     per share     IPP_PASSWORD_MAX_ATTEMPTS_PER_SHARE from all visitors together,
                   so guessing from many addresses doesn't multiply the budget
 
-  Both count within IPP_PASSWORD_LOCKOUT_MINUTES from the first failure.
+  Both count within IPP_PASSWORD_LOCKOUT_MINUTES from the first failure. A guess
+  is counted before Immich is asked and taken back if it was right, so guesses
+  sent at the same moment can't all pass the check before the first is counted.
 */
 const lockoutMs = () => getNumericConfigOption('ipp.passwordLockoutMinutes', 15) * 60_000
 const visitorFailures = new FailureLimiter(() => getNumericConfigOption('ipp.passwordMaxAttempts', 10), lockoutMs)
 const shareFailures = new FailureLimiter(() => getNumericConfigOption('ipp.passwordMaxAttemptsPerShare', 50), lockoutMs)
 
-function visitorKey (req: Request, key: string): string {
-  return addressBucket(req.ip) + ' ' + key
+/**
+ * What the limits count a share as. Immich finds a key by its bytes, which many
+ * spellings decode to: the last base64url character has unused bits, and in the
+ * 100-character hex form each letter can be either case. Counted as written,
+ * each spelling would get attempts of its own (upstream's GHSA-mjj4-p2jx-fmg2).
+ * A slug is matched exactly. Hashed, so a long key takes no more memory.
+ */
+function countedShare (key: string, keyType: KeyType): string {
+  const share = keyType === KeyType.key ? Buffer.from(key, key.length === 100 ? 'hex' : 'base64url').toString('hex') : key
+  return createHash('sha256').update(JSON.stringify([keyType, share])).digest('base64')
 }
 
-/** Seconds until this visitor may try a password for `key` again, or 0. */
-function unlockWait (req: Request, key: string): number {
-  return Math.max(visitorFailures.retryAfter(visitorKey(req, key)), shareFailures.retryAfter(key))
+/** One guess at a share's password, counted against both limits as soon as it is made. */
+class Guess {
+  private readonly share: string
+  private readonly visitor: string
+  private visitorReached = false
+  private shareReached = false
+
+  constructor (private readonly req: Request, private readonly key: string, keyType: KeyType) {
+    this.share = countedShare(key, keyType)
+    this.visitor = addressBucket(req.ip) + ' ' + this.share
+  }
+
+  /** Seconds until this visitor may try again, or 0. */
+  wait (): number {
+    return Math.max(visitorFailures.retryAfter(this.visitor), shareFailures.retryAfter(this.share))
+  }
+
+  count (): void {
+    this.visitorReached = visitorFailures.fail(this.visitor)
+    this.shareReached = shareFailures.fail(this.share)
+  }
+
+  /** It was not a wrong password after all. */
+  takeBack (): void {
+    visitorFailures.undo(this.visitor)
+    shareFailures.undo(this.share)
+  }
+
+  /** It was right, which also clears the visitor's earlier typos. */
+  accept (): void {
+    visitorFailures.reset(this.visitor)
+    shareFailures.undo(this.share)
+  }
+
+  /** It was wrong: log it, and any limit it reached. */
+  logWrong (): void {
+    logWrongPassword(this.req, this.key, this.visitorReached, this.shareReached)
+  }
 }
 
-/** Count one wrong password for `key` from this visitor, and log when a limit is reached. */
-function recordFailure (req: Request, key: string) {
+function logWrongPassword (req: Request, key: string, visitorReached: boolean, shareReached: boolean) {
   const from = req.ip || 'unknown'
   const shareLog = log.child('share')
   shareLog.warn('Invalid password for share ' + maskKey(key) + ' from ' + from)
   countMetric('ipp_wrong_passwords_total')
   const minutes = getNumericConfigOption('ipp.passwordLockoutMinutes', 15)
-  if (visitorFailures.fail(visitorKey(req, key))) {
+  if (visitorReached) {
     countMetric('ipp_lockouts_total', 'password_visitor')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from ' + addressBucket(req.ip) + '; unlocking refused for ' + minutes + ' min')
   }
-  if (shareFailures.fail(key)) {
+  if (shareReached) {
     countMetric('ipp_lockouts_total', 'password_share')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from all visitors; unlocking refused for everyone for ' + minutes + ' min')
   }
@@ -203,12 +289,12 @@ function recordFailure (req: Request, key: string) {
  */
 export async function unlockHandler (req: Request, res: Response): Promise<void> {
   const { key, password, type } = req.body ?? {}
-  if (typeof key !== 'string' || !isKey(key) || typeof password !== 'string' || !password ||
+  const keyType = type === 's' ? KeyType.slug : KeyType.key
+  if (typeof key !== 'string' || !isKey(key, keyType) || typeof password !== 'string' || !password ||
     password.length > MAX_PASSWORD_LENGTH || (type !== undefined && type !== 'share' && type !== 's')) {
     res.status(400).send()
     return
   }
-  const keyType = type === 's' ? KeyType.slug : KeyType.key
   if (slugLinksDisabled(keyType)) {
     res.status(404).send()
     return
@@ -220,7 +306,8 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     return
   }
 
-  const wait = unlockWait(req, key)
+  const guess = new Guess(req, key, keyType)
+  const wait = guess.wait()
   if (wait > 0) {
     log.child('share').debug('Refused unlock for share ' + maskKey(key) + ' from ' + (req.ip || 'unknown') + ': locked out for ' + wait + ' s')
     res.set('Retry-After', String(wait))
@@ -228,26 +315,29 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     return
   }
 
+  guess.count()
   let result
   try {
     result = await fetchSharedLink(key, keyType, password)
   } catch (e) {
+    guess.takeBack()
     log.child('share').error('Could not check a password for share ' + maskKey(key) + ' with Immich', e)
     countMetric('ipp_immich_unavailable_total')
     res.status(503).send()
     return
   }
   if (!result.valid) {
+    guess.takeBack()
     recordShareMiss(req)
     res.status(404).send()
     return
   }
   if (result.passwordRequired) {
-    recordFailure(req, key)
+    guess.logWrong()
     res.status(401).send()
     return
   }
-  visitorFailures.reset(visitorKey(req, key))
+  guess.accept()
   storeUnlock(req, key, password)
   res.send()
 }
@@ -258,8 +348,13 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
  * again. The caller still renders the password page. Counted like any wrong
  * password, so this path can't be used to test guesses either.
  */
-export function invalidPasswordResponse (req: Request, res: Response, key: string) {
-  recordFailure(req, key)
+export function invalidPasswordResponse (req: Request, res: Response, key: string, keyType: KeyType = KeyType.key) {
+  const guess = new Guess(req, key, keyType)
+  guess.count()
+  guess.logWrong()
   res.status(401)
-  if (req.session) delete req.session[key]
+  if (!req.session) return
+  const unlocks = loadUnlocks(req.session)
+  unlocks.shares = unlocks.shares.filter(([id]) => id !== shareId(key))
+  saveUnlocks(req.session, unlocks)
 }

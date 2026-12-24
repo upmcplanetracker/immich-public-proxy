@@ -30,7 +30,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_ALLOW_DOWNLOAD` | `0` | 0 \| 1 \| 2 | IPP | Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share's Immich "Allow download" setting, 2 = always. With 2, a share whose Immich setting is off gives previews, as Immich refuses the originals. |
 | `IPP_MAX_DOWNLOAD_QUALITY` | `original` | preview \| fullsize \| original | IPP | Highest quality served for downloads (download button and zip). |
 | `IPP_DOWNLOADED_FILENAME` | `2` | 0 \| 1 \| 2 | IPP | Downloaded file names: 0 = original filename, 1 = Immich asset ID, 2 = anonymous share prefix + position. |
-| `IPP_DOWNLOAD_FORMATS` | `zip, tar, tar.gz` | zip, tar, tar.gz | IPP | What visitors can download several files as, the first being the default. With more than one, the gallery shows a choice. tar.gz costs the most CPU and saves next to nothing on photos. |
+| `IPP_DOWNLOAD_FORMATS` | `zip, tar, tar.gz` | zip, tar, tar.gz \| none | IPP | Which archives visitors can download several files as; the first is the default, and with more than one the gallery shows a choice. none = no archives, which also hides "Download all". Separate, uncompressed files are offered for a selection either way. tar.gz costs the most CPU and saves next to nothing on photos. |
 | `IPP_MAX_ZOOM_QUALITY` | `preview` | preview \| fullsize | IPP | Highest quality the lightbox loads when zooming past fit-to-screen. |
 | `IPP_MOTION_PHOTOS` | `true` | true \| false | IPP | Show motion photos (Live Photos): thumbnail indicator and a play toggle in the lightbox. |
 | `IPP_SHOW_HOME_PAGE` | `true` | true \| false | IPP | Show the IPP shield page at / and /share. |
@@ -87,7 +87,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_GALLERY_SHOW_EXPIRY_DATE` | `false` | true \| false | IPP | Show the share's expiry date next to the item count. |
 | `IPP_GALLERY_EXPIRY_DATE_FORMAT` | `YYYY-MM-DD` | text | IPP | dayjs format string for the expiry date. |
 | `IPP_GALLERY_EXPIRY_DATE_LOCALE` | *(empty)* | locale code \| empty | IPP | dayjs locale code for named date tokens (e.g. de, fr, en-gb). Empty = English. |
-| `IPP_GALLERY_SHOW_DOWNLOAD_ZIP` | `true` | true \| false | IPP | Show the "download all" (zip) and multi-select (zip, separate files, or share on phones) download buttons (needs downloads allowed). |
+| `IPP_GALLERY_SHOW_DOWNLOAD_ZIP` | `true` | true \| false | IPP | Show "Download all" and the selection's buttons: one archive, separate files, and share on phones (needs downloads allowed). |
 | `IPP_GALLERY_GROUP_BY_DATE` | `false` | false \| month \| day | IPP | Group gallery thumbnails under date headers. |
 | `IPP_GALLERY_PAGE_SIZE` | `100` | 0 \| 25 \| 50 \| 100 \| 200 | IPP | Photos per gallery page until the visitor picks another number below the grid. 0 = all on one page. |
 | `IPP_GALLERY_SINGLE_IMAGE` | `false` | true \| false | IPP | Show a gallery page for a single-image share instead of the image file. |
@@ -103,6 +103,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_LIGHTBOX_MOBILE_ARROWS` | `false` | true \| false | IPP | Show prev/next arrows on mobile (under 640px wide). |
 | `IPP_LIGHTBOX_SHOW_DOWNLOAD` | `true` | true \| false | IPP | Show a download button in the lightbox toolbar (needs downloads allowed). |
 | `IPP_LIGHTBOX_AUTO_PLAY_VIDEOS` | `false` | true \| false | IPP | Autoplay videos when their slide opens (falls back to muted if blocked). |
+| `IPP_LIGHTBOX_PANORAMA` | `true` | true \| false | IPP | Show 360° photos (equirectangular panoramas) in a viewer you can turn, instead of flat. |
 | `IPP_LIGHTBOX_OPTIONS` | `{}` | JSON object | IPP | Extra PhotoSwipe options, e.g. {"wheelToZoom": true}. |
 
 ## Upload service

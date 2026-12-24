@@ -38,13 +38,14 @@ describe('saveFiles', () => {
 })
 
 describe('selection toolbar', () => {
-  const page = (showDownloadZip: boolean) => renderPage(h(Gallery, {
+  const page = (showDownloadZip: boolean, downloadFormats?: GalleryProps['downloadFormats']) => renderPage(h(Gallery, {
     items,
     title: 'Test gallery',
     description: '',
     publicBaseUrl: 'https://example.com',
     path: '/share/k',
     showDownloadZip,
+    downloadFormats,
     showTitle: false,
     lightboxConfig: { showArrows: true, showDownload: true, mobileArrows: false, autoPlayVideos: false },
     metadataConfig: { descriptionInCaption: false, descriptionInSidebar: false, sidebarHasContent: false, locationWebLink: false },
@@ -54,6 +55,12 @@ describe('selection toolbar', () => {
   it('offers separate files and a zip when downloads are on', () => {
     expect(page(true)).toContain('id="select-download-files"')
     expect(page(true)).toContain('id="select-download"')
+  })
+
+  it('offers only separate files when archives are off', () => {
+    const html = page(true, [])
+    expect(html).toContain('id="select-download-files"')
+    for (const id of ['select-download', 'download-all', 'archive-format', 'header']) expect(html).not.toContain(`id="${id}"`)
   })
 
   it('offers neither when downloads are off', () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest'
+import crypto from 'crypto'
 import express from 'express'
 import type { Server } from 'http'
 import type { AddressInfo } from 'net'
@@ -11,19 +12,21 @@ import { setLogLevel } from '../src/utils/log'
   `gone` is not a share, `down` makes Immich unreachable, and anything else
   is a wrong password.
 */
-const fetchSharedLink = vi.fn(async (key: string, keyType: KeyType = KeyType.key, password?: string): Promise<SharedLinkResult> => {
+const immich = async (key: string, keyType: KeyType = KeyType.key, password?: string): Promise<SharedLinkResult> => {
+  if (key.startsWith('own-') && password === 'pw-' + key) return { valid: true, link: { key, keyType } as never }
   if (key === 'down') throw new Error('ECONNREFUSED')
   if (key === 'gone') return { valid: false }
   if (password === 'hunter2') return { valid: true, link: { key, keyType } as never }
   return { valid: true, passwordRequired: true }
-})
+}
+const fetchSharedLink = vi.fn(immich)
 
 vi.mock('../src/immich/share', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/immich/share')>()),
   fetchSharedLink: (...args: Parameters<typeof fetchSharedLink>) => fetchSharedLink(...args)
 }))
 
-const { copyUnlock, decodeCookie, MAX_UNLOCKS, sessionMiddleware, unlockHandler } = await import('../src/session')
+const { copyUnlock, decodeCookie, sessionMiddleware, unlockHandler } = await import('../src/session')
 
 /** A test app with the unlock route and a page that echoes the stored password for a key. */
 async function startApp (): Promise<{ server: Server, base: string }> {
@@ -106,6 +109,12 @@ describe('unlockHandler', () => {
     expect(fetchSharedLink).toHaveBeenCalledWith('my-slug', KeyType.slug, 'hunter2')
   })
 
+  it.each(['new zealand 字😀', 'a.b/c:d', 'isNew', '__proto__'])('unlocks the slug %s, as Immich allows any characters', async slug => {
+    const v = visitor(app.base)
+    expect((await v.unlock(slug, 'hunter2', 's')).status).toBe(200)
+    expect(await v.stored(encodeURIComponent(slug))).toBe('hunter2')
+  })
+
   it('answers 404 for a share Immich does not know, and 503 when Immich is down', async () => {
     const v = visitor(app.base)
     expect((await v.unlock('gone', 'hunter2')).status).toBe(404)
@@ -117,6 +126,8 @@ describe('unlockHandler', () => {
     const bodies: unknown[] = [
       { key: '../../etc', password: 'hunter2' },
       { key: 'a b', password: 'hunter2' },
+      { key: '', password: 'hunter2', type: 's' },
+      { key: 'x'.repeat(513), password: 'hunter2', type: 's' },
       { key: 42, password: 'hunter2' },
       { key: 'abc', password: { nested: true } },
       { key: 'abc', password: '' },
@@ -173,20 +184,83 @@ describe('password limits', () => {
     await v.unlock('reset-share', 'typo')
     expect((await v.unlock('reset-share', 'hunter2')).status).toBe(200)
   })
+
+  /** One 50-byte key as Immich issues it, in every form that finds the same share. */
+  function spellings (): string[] {
+    const bytes = crypto.randomBytes(50)
+    const issued = bytes.toString('base64url')
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    const last = alphabet.indexOf(issued.at(-1)!) & ~3
+    const hex = bytes.toString('hex')
+    const all = [...[0, 1, 2, 3].map(bits => issued.slice(0, -1) + alphabet[last | bits]), hex, hex.toUpperCase()]
+    for (const key of all) expect(Buffer.from(key, key.length === 100 ? 'hex' : 'base64url')).toEqual(bytes)
+    expect(new Set(all).size).toBe(all.length)
+    return all
+  }
+
+  it('counts every spelling of a key as one share', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '3' } })
+    const v = visitor(app.base, '198.51.100.30')
+    const all = spellings()
+    for (let i = 0; i < 3; i++) expect((await v.unlock(all[i], 'guess')).status).toBe(401)
+    for (const key of all) expect((await v.unlock(key, 'hunter2')).status).toBe(429)
+    expect((await v.unlock(spellings()[0], 'hunter2')).status).toBe(200)
+  })
+
+  it('stops guesses sent at the same moment', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '5' } })
+    fetchSharedLink.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      return { valid: true, passwordRequired: true }
+    })
+    const v = visitor(app.base, '198.51.100.31')
+    const statuses = await Promise.all(Array.from({ length: 30 }, (_, i) => v.unlock('parallel', 'guess' + i).then(res => res.status)))
+    fetchSharedLink.mockImplementation(immich)
+    expect(statuses.filter(status => status === 401)).toHaveLength(5)
+    expect(statuses.filter(status => status === 429)).toHaveLength(25)
+  })
+
+  it('counts neither a right password nor a failed lookup', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '2', IPP_PASSWORD_MAX_ATTEMPTS_PER_SHARE: '3' } })
+    const v = visitor(app.base, '198.51.100.32')
+    for (let i = 0; i < 6; i++) {
+      expect((await v.unlock('counted', 'hunter2')).status).toBe(200)
+      expect((await v.unlock('down', 'hunter2')).status).toBe(503)
+    }
+  })
 })
 
 describe('session cookie', () => {
-  it('keeps at most MAX_UNLOCKS unlocks, newest first, and stays under 4 KB', async () => {
+  /** Every cookie the visitor holds is one a browser would keep. */
+  const fits = (v: ReturnType<typeof visitor>) => {
+    for (const [name, value] of Object.entries(v.cookies)) expect((name + '=' + value).length).toBeLessThan(4096)
+  }
+
+  it('holds many shares that have the same password', async () => {
     const v = visitor(app.base)
-    // The longest Immich key format, 67 characters
     const key = (i: number) => String(i).padStart(3, '0') + 'X'.repeat(64)
-    for (let i = 0; i < MAX_UNLOCKS + 5; i++) {
-      expect((await v.unlock(key(i), 'hunter2')).status).toBe(200)
-    }
-    const header = Object.entries(v.cookies).map(([k, val]) => k + '=' + val)
-    for (const cookie of header) expect(cookie.length).toBeLessThan(4096)
-    expect(await v.stored(key(MAX_UNLOCKS + 4))).toBe('hunter2')
-    expect(await v.stored(key(0))).toBe('')
+    for (let i = 0; i < 60; i++) expect((await v.unlock(key(i), 'hunter2')).status).toBe(200)
+    fits(v)
+    for (const i of [0, 30, 59]) expect(await v.stored(key(i))).toBe('hunter2')
+  })
+
+  it('drops the oldest shares when their passwords do not all fit', async () => {
+    const v = visitor(app.base)
+    for (let i = 0; i < 40; i++) expect((await v.unlock('own-' + i, 'pw-own-' + i)).status).toBe(200)
+    fits(v)
+    expect(await v.stored('own-39')).toBe('pw-own-39')
+    expect(await v.stored('own-30')).toBe('pw-own-30')
+    expect(await v.stored('own-0')).toBe('')
+  })
+
+  it('keeps each share with its own password as others are dropped', async () => {
+    const v = visitor(app.base)
+    await v.unlock('mixed-a', 'hunter2')
+    for (let i = 0; i < 6; i++) await v.unlock('own-' + i, 'pw-own-' + i)
+    await v.unlock('mixed-b', 'hunter2')
+    expect(await v.stored('mixed-a')).toBe('hunter2')
+    expect(await v.stored('mixed-b')).toBe('hunter2')
+    for (let i = 0; i < 6; i++) expect(await v.stored('own-' + i)).toBe('pw-own-' + i)
   })
 
   it('is Secure over HTTPS from a trusted proxy, and not over plain HTTP', async () => {

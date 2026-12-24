@@ -266,13 +266,15 @@ export function isId (id: string) {
   return !!id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
 }
 
+/** Longest slug looked up. Immich sets no limit; a key in the session cookie and the caches needs one. */
+const MAX_SLUG_LENGTH = 512
+
 /**
- * Check if a provided key matches the Immich shared-link key format.
- * It appears that the key is always 67 chars long, but since I don't know that this
- * will always be the case, I've left it open-ended.
+ * Whether a key or slug is one Immich could have issued. Keys are base64url;
+ * an owner may put any characters in a slug, spaces and accents included.
  */
-export function isKey (key: string) {
-  return !!key.match(/^[\w-]+$/)
+export function isKey (key: string, keyType: KeyType = KeyType.key) {
+  return keyType === KeyType.slug ? key.length > 0 && key.length <= MAX_SLUG_LENGTH : /^[\w-]+$/.test(key)
 }
 
 /**

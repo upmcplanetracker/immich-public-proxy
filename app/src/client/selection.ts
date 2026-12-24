@@ -6,6 +6,8 @@ import type { GalleryItem } from '../shared/types.js'
 import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { archiveFormat, setupArchiveFormat } from './archive-format.js'
 import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
+import { nextSelectStep, SELECT_LABELS, selectionNote } from './selection-text.js'
+import type { SelectionCounts } from './selection-text.js'
 import { state } from './state.js'
 import { stillUnlocked } from './unlock.js'
 
@@ -64,7 +66,20 @@ function selectionStatus (): string {
   return state.selected.size + ' selected'
 }
 
-function updateSelectionUI () {
+function selectionCounts (): SelectionCounts {
+  const page = state.items.slice(state.pageStart, state.pageEnd)
+  return {
+    total: state.items.length,
+    onPage: page.length,
+    selected: state.selected.size,
+    selectedOnPage: page.filter(item => state.selected.has(item.id)).length
+  }
+}
+
+/** Bring the toolbar in line with the selection; also needed when the page changes. */
+export function updateSelectionUI () {
+  if (!state.toolbarEl) return
+  const counts = selectionCounts()
   if (state.countEl) {
     state.countEl.textContent = selectionStatus()
   }
@@ -77,22 +92,38 @@ function updateSelectionUI () {
     state.shareBtn.classList.toggle('ready', sharing === 'ready')
   }
   if (state.selectAllBtn) {
-    state.selectAllBtn.textContent =
-      state.selected.size === state.items.length ? 'Deselect all' : 'Select all'
+    state.selectAllBtn.textContent = SELECT_LABELS[nextSelectStep(counts)]
   }
+  const note = document.getElementById('select-note')
+  const noteText = document.getElementById('select-note-text')
+  if (note && noteText) {
+    noteText.textContent = state.selectMode ? selectionNote(counts) : ''
+    note.hidden = !noteText.textContent
+  }
+  // Once everything is selected, the select button does this
+  const none = document.getElementById('select-none')
+  if (none) none.hidden = nextSelectStep(counts) === 'none'
 }
 
-function selectAllOrNone () {
+/** Deselect everything, on every page, but stay in select mode. Also stops a running download. */
+function deselectAll () {
   cancelShare()
-  if (state.selected.size === state.items.length) {
-    // Deselect all but keep select mode active; also stops a running download
-    state.savingFiles = null
-    for (const a of state.renderedTiles.values()) a.classList.remove('selected')
-    state.selected.clear()
-    updateSelectionUI()
+  state.savingFiles = null
+  for (const a of state.renderedTiles.values()) a.classList.remove('selected')
+  state.selected.clear()
+  updateSelectionUI()
+}
+
+/** The select button: the page showing, then the whole share, then nothing. */
+function selectMoreOrNone () {
+  cancelShare()
+  const step = nextSelectStep(selectionCounts())
+  if (step === 'none') {
+    deselectAll()
   } else {
     if (!state.selectMode) enterSelectMode()
-    for (const item of state.items) state.selected.add(item.id)
+    const items = step === 'page' ? state.items.slice(state.pageStart, state.pageEnd) : state.items
+    for (const item of items) state.selected.add(item.id)
     for (const a of state.renderedTiles.values()) a.classList.add('selected')
     updateSelectionUI()
   }
@@ -117,7 +148,8 @@ function saveItem (item: GalleryItem) {
 async function downloadSelectedFiles () {
   const items = state.items.filter(it => state.selected.has(it.id))
   if (items.length === 0 || state.savingFiles) return
-  if (items.length > CONFIRM_FILES && !window.confirm('Download ' + items.length + ' separate files? The other button downloads them as one file.')) return
+  if (items.length > CONFIRM_FILES && !window.confirm('Download ' + items.length + ' separate files?' +
+    (state.downloadBtn ? ' The other button downloads them as one file.' : ''))) return
   const run = { started: 0, total: items.length }
   state.savingFiles = run
   updateSelectionUI()
@@ -242,7 +274,8 @@ export function setupToolbar () {
     state.shareBtn.addEventListener('click', shareSelected)
   }
   if (state.cancelBtn) state.cancelBtn.addEventListener('click', exitSelectMode)
-  if (state.selectAllBtn) state.selectAllBtn.addEventListener('click', selectAllOrNone)
+  if (state.selectAllBtn) state.selectAllBtn.addEventListener('click', selectMoreOrNone)
+  document.getElementById('select-none')?.addEventListener('click', deselectAll)
   if (state.downloadBtn) state.downloadBtn.addEventListener('click', downloadSelected)
   if (state.downloadFilesBtn) state.downloadFilesBtn.addEventListener('click', downloadSelectedFiles)
   updateSelectionUI()

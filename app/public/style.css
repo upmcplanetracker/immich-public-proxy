@@ -273,6 +273,49 @@
   display: none;
 }
 
+/* Hangs below the toolbar: how the selection differs from the page on screen */
+#select-note {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  min-height: 24px;
+  padding: 0 12px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+#select-note[hidden] {
+  display: none;
+}
+
+#select-none {
+  flex: none;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#select-none[hidden] {
+  display: none;
+}
+
+/* A new page scrolls to the top of the grid, which the toolbar and note cover */
+#gallery.select-mode {
+  scroll-margin-top: 100px;
+}
+
 .toolbar-btn {
   display: inline-flex;
   align-items: center;

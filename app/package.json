@@ -2,16 +2,17 @@
   "name": "immich-public-proxy",
   "version": "1.1.1",
   "scripts": {
-    "predev": "tsc -b ../shared",
+    "predev": "tsc -b ../shared && npm run build:panorama",
     "dev": "concurrently -n core,server,client -c magenta,blue,green \"tsc -b -w --preserveWatchOutput ../shared\" \"tsx watch src/index.ts\" \"tsc -w -p tsconfig.client.json\"",
     "dev:app": "concurrently -n server,client -c blue,green \"tsx watch src/index.ts\" \"tsc -w -p tsconfig.client.json\"",
-    "build": "tsc -b && tsc -p tsconfig.client.json",
+    "build": "tsc -b && tsc -p tsconfig.client.json && npm run build:panorama",
     "build:server": "tsc -b",
     "build:client": "tsc -p tsconfig.client.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:container": "podman build --build-arg PACKAGE_VERSION=$(npm pkg get version | xargs) --format docker -t immich-proxy-test .. && podman run -it -p=3000:3000 --env-file .env --restart=always immich-proxy-test",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "build:panorama": "node scripts/build-panorama.mjs"
   },
   "author": "upmcplanetracker",
   "contributors": [
@@ -37,14 +38,17 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@photo-sphere-viewer/core": "5.15.1",
     "@types/archiver": "^8.0.0",
     "@types/cookie-session": "^2.0.49",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "concurrently": "^10.1.0",
+    "esbuild": "~0.28.1",
     "eslint": "^10.17.0",
     "neostandard": "^0.14.2",
     "photoswipe": "^5.4.4",
+    "three": "~0.185.1",
     "tsx": "^4.23.16",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0",

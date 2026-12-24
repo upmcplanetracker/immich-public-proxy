@@ -2,6 +2,7 @@
 /app/node_modules/
 /app/dist/
 /app/public/js/
+/app/public/photo-sphere-viewer/
 /app/.env
 /shared/node_modules/
 /shared/dist/

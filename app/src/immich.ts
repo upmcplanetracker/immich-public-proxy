@@ -11,7 +11,6 @@ import {
   buildUrl,
   cachedPromise,
   copyUnlock,
-  fetchImmich,
   fetchImmichJson,
   fetchSharedLink,
   getConfigOption,
@@ -38,6 +37,7 @@ import { downloadAll, setArchiveHeaders } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
 
 import { gallery } from './gallery/builder'
+import { isPanorama } from './gallery/exif'
 import { Response } from 'express-serve-static-core'
 import { h } from 'preact'
 
@@ -92,7 +92,7 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
   addResponseHeaders(res)
 
   // Check that the key is a valid format
-  if (!isKey(req.key)) {
+  if (!isKey(req.key, req.keyType)) {
     respondToInvalidRequest(res, 404, 'Wrong key format ' + maskKey(req.key))
     return
   }
@@ -114,7 +114,7 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // A password is required, but the visitor-provided one doesn't match
   if (sharedLinkRes.passwordRequired && req.password) {
-    invalidPasswordResponse(req.req, res, req.key)
+    invalidPasswordResponse(req.req, res, req.key, req.keyType)
   }
 
   // Don't cache password-protected albums
@@ -122,11 +122,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // Password required - show the visitor the password page
   if (sharedLinkRes.passwordRequired) {
-    // `req.key` is already sanitised at this point, but it never hurts to be explicit
-    const shareKey = req.key.replace(/[^\w-]/g, '')
     logShareView(req.req, 'Password page for', req.key, req.keyType)
     res.send(renderPage(h(Password, {
-      shareKey,
+      shareKey: req.key,
       notifyInvalidPassword: !!req.password,
       shareType: req.keyType === KeyType.slug ? 's' : 'share'
     })))
@@ -144,8 +142,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // Everything is ok - output the shared link data
 
-  if (req.mode === 'download' && canDownload(link)) {
-    const format = requestedFormat(req.req.query?.format)
+  // Without an archive to give, a download link shows the gallery
+  const format = req.mode === 'download' && canDownload(link) ? requestedFormat(req.req.query?.format) : undefined
+  if (format) {
     if (req.req.method === 'HEAD') {
       // Node drops the body of a HEAD, so building the archive would read the whole share from Immich for nothing
       setArchiveHeaders(res, link, format)
@@ -159,8 +158,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
     logShareView(req.req, 'Viewed', req.key, req.keyType, link)
     const asset = link.assets[0]
     // Photos default to a direct image unless `singleImage` opts into a gallery;
-    // videos default to a gallery unless `singleVideo` is explicitly disabled.
-    const directImage = asset.type === AssetType.image && !getConfigOption('ipp.gallery.singleImage')
+    // a 360 photo always gets one, as the bare image shows flat. Videos
+    // default to a gallery unless `singleVideo` is explicitly disabled.
+    const directImage = asset.type === AssetType.image && !isPanorama(asset) && !getConfigOption('ipp.gallery.singleImage')
     const directVideo = asset.type === AssetType.video && !getConfigOption('ipp.gallery.singleVideo', true)
     if ((directImage || directVideo) && !req.password) {
       // Output the asset directly rather than a gallery page, unless it's a
@@ -199,7 +199,8 @@ export function getShareByKey (key: string, password?: string, keyType: KeyType 
 }
 
 function shareCacheKey (key: string, keyType: KeyType, password?: string): string {
-  return `${keyType}:${key}:${password ?? ''}`
+  // JSON, as a slug can contain a colon
+  return JSON.stringify([keyType, key, password ?? ''])
 }
 
 /**
@@ -299,7 +300,7 @@ export function localDateTimeFromOffset (fileCreatedAt?: string, offsetHours?: n
 /** Columns the gallery cannot do without: no `thumbhash` hides every photo, no `isImage` makes each one a video. */
 const REQUIRED_COLUMNS: Array<keyof TimelineBucketAssets> = ['id', 'isImage', 'thumbhash']
 const OPTIONAL_COLUMNS: Array<keyof TimelineBucketAssets> =
-  ['ratio', 'isTrashed', 'fileCreatedAt', 'localOffsetHours', 'livePhotoVideoId', 'visibility']
+  ['ratio', 'isTrashed', 'fileCreatedAt', 'localOffsetHours', 'livePhotoVideoId', 'visibility', 'projectionType']
 
 /**
  * Whether a `/timeline/bucket` body has the columns IPP reads, all of one
@@ -321,6 +322,7 @@ function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
   for (let i = 0; i < count; i++) {
     const { width, height } = ratioToDimensions(bucket.ratio?.[i])
     const fileCreatedAt = bucket.fileCreatedAt?.[i]
+    const projectionType = bucket.projectionType?.[i]
     assets.push({
       id: bucket.id[i],
       key: '',
@@ -335,6 +337,8 @@ function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
       thumbhash: bucket.thumbhash?.[i] || undefined,
       livePhotoVideoId: bucket.livePhotoVideoId?.[i] || undefined,
       visibility: bucket.visibility?.[i],
+      // Only the projection, so the lightbox can offer the 360 viewer
+      exifInfo: projectionType ? { projectionType } : undefined,
       width,
       height,
       needsDetail: true
@@ -415,7 +419,7 @@ async function fetchTimeline (path: string, params: Record<string, string>, head
  * undefined on any failure.
  */
 export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
-  const cacheKey = `${asset.keyType}:${asset.key}:${asset.id}`
+  const cacheKey = JSON.stringify([asset.keyType, asset.key, asset.id])
   return cachedPromise(assetDetailCache, cacheKey, async () => {
     try {
       const { status, body } = await fetchImmichJson(assetFetchUrl(asset, ''), { headers: await authHeadersForAsset(asset) })
@@ -426,22 +430,6 @@ export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
     }
     return undefined
   })
-}
-
-/**
- * Get the content-type of a video, for the lightbox <video> element. Undefined
- * when Immich can't serve it, so one missing video doesn't break the share #119
- */
-export async function getVideoContentType (asset: Asset): Promise<string | undefined> {
-  try {
-    const res = await fetchImmich(assetFetchUrl(asset, '/video/playback'), { headers: await authHeadersForAsset(asset) }, 10_000)
-    // Only the header is needed; an unread body keeps the whole video download open
-    await res.body?.cancel()
-    return (res.ok && res.headers.get('Content-Type')) || undefined
-  } catch (e) {
-    log.warn('No content type for video ' + asset.id, e)
-    return undefined
-  }
 }
 
 /**

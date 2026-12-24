@@ -2,9 +2,10 @@
 // navigation. Individual UI elements (caption, download, fullscreen, motion
 // photo, sidebar) live in lightbox-ui.ts and sidebar.ts.
 
-// Runtime URL resolved by Express static, not a TS-resolvable module path.
+// Relative to this file's own versioned URL (`/share/static/<version>/js/client/`),
+// so a release never runs with a cached copy of an older one.
 // @ts-expect-error - browser-only ESM URL
-import PhotoSwipeLightbox from '/share/static/photoswipe/photoswipe-lightbox.esm.js'
+import PhotoSwipeLightbox from '../../photoswipe/photoswipe-lightbox.esm.js'
 
 import type { PhotoSwipeOptions } from 'photoswipe'
 import { state, SIDEBAR_WIDTH, MOBILE_BREAKPOINT } from './state.js'
@@ -16,7 +17,9 @@ import {
   registerFullscreenButton,
   registerMotionButton
 } from './lightbox-ui.js'
+import { registerPanorama } from './panorama.js'
 import { registerSidebar } from './sidebar.js'
+import { watchVideoSupport } from './video-support.js'
 import { registerLazyDetail } from './metadata.js'
 import { showPageOf } from './pages.js'
 
@@ -32,16 +35,12 @@ function clearHashIfPresent () {
   }
 }
 
-function parseVideoData (item: GalleryItem): { src: string, type: string } {
+/** The video's URL from an item's `videoData`, or '' when that is missing or malformed. */
+function videoSrc (item: GalleryItem): string {
   try {
-    const data = JSON.parse(item.videoData || '{}')
-    const source = (data.source && data.source[0]) || {}
-    // type may be empty for lazy album videos (the content-type probe is
-    // deferred); an empty type attribute is omitted below so the browser
-    // falls back to the proxy's response Content-Type.
-    return { src: source.src || '', type: source.type || '' }
+    return JSON.parse(item.videoData || '{}').source?.[0]?.src || ''
   } catch (e) {
-    return { src: '', type: '' }
+    return ''
   }
 }
 
@@ -63,13 +62,12 @@ const upgradedSlides = new Set<number>() // indices already swapped to fullUrl
 function buildDataSource () {
   return state.items.map((item, idx) => {
     if (item.type === 'VIDEO') {
-      const v = parseVideoData(item)
-      const typeAttr = v.type ? ' type="' + escapeAttr(v.type) + '"' : ''
       return {
         html:
-          '<div class="pswp__video-wrap">' +
-          '<video controls playsinline poster="' + escapeAttr(item.thumbnailUrl) + '">' +
-          '<source src="' + escapeAttr(v.src) + '"' + typeAttr + '>' +
+          '<div class="pswp__video-wrap" data-index="' + idx + '">' +
+          // The neighbours of the open slide are built too, and need no more than their length yet
+          '<video controls playsinline preload="metadata" poster="' + escapeAttr(item.thumbnailUrl) + '">' +
+          '<source src="' + escapeAttr(videoSrc(item)) + '">' +
           '</video>' +
           '</div>'
       }
@@ -222,7 +220,7 @@ export function initLightbox () {
     }),
     dataSource: buildDataSource(),
     // @ts-expect-error - runtime URL resolved by Express static
-    pswpModule: () => import('/share/static/photoswipe/photoswipe.esm.js')
+    pswpModule: () => import('../../photoswipe/photoswipe.esm.js')
   }
 
   state.lightbox = new PhotoSwipeLightbox(lightboxOptions)
@@ -242,6 +240,9 @@ export function initLightbox () {
   registerFullscreenButton(state.lightbox)
   // No config gate: the server omits `motionUrl` when motion photos are off.
   registerMotionButton(state.lightbox)
+  // No config gate: the server omits `panorama` when ipp.lightbox.panorama is off.
+  registerPanorama(state.lightbox)
+  watchVideoSupport(state.lightbox)
   if (state.metadataConfig.descriptionInCaption) registerCaption(state.lightbox)
   if (state.metadataConfig.sidebarHasContent) registerSidebar(state.lightbox)
   // Lazy album items load their exif / description / filename on open; this

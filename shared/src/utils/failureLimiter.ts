@@ -53,6 +53,13 @@ export class FailureLimiter {
     return entry.count === limit
   }
 
+  /** Take one failure back: it was counted before its outcome was known, and was none. */
+  undo (key: string): void {
+    const entry = this.current(key)
+    if (!entry) return
+    if (--entry.count <= 0) this.entries.delete(key)
+  }
+
   /** Forget `key`, e.g. after a successful unlock. */
   reset (key: string): void {
     this.entries.delete(key)
