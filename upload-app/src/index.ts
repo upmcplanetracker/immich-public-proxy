@@ -127,7 +127,7 @@ type ShareResolution =
 async function resolveShare (req: RouteRequest): Promise<ShareResolution> {
   const keyType = getKeyTypeFromShare(req.params.shareType)
   if (slugLinksDisabled(keyType)) return { ok: false, reason: 'Slug links are disabled (IPP_ALLOW_SLUG_LINKS=false)' }
-  if (!isKey(req.params.key)) return { ok: false, reason: 'Invalid key for ' + maskPath(req.path) }
+  if (!isKey(req.params.key, keyType)) return { ok: false, reason: 'Invalid key for ' + maskPath(req.path) }
   const wait = shareLookupWait(req)
   if (wait > 0) return { ok: false, reason: 'Too many unknown share links', retryAfter: wait }
   const share = await getShare(req.params.key, keyType, req.password)
@@ -165,7 +165,7 @@ router.get('/:shareType/:key', shareTypeParam, decodeCookie, asyncHandler(async 
     return
   }
   if (!resolved.ok && resolved.passwordRequired) {
-    if (req.password) invalidPasswordResponse(req, res, key)
+    if (req.password) invalidPasswordResponse(req, res, key, getKeyTypeFromShare(req.params.shareType))
     logShareView(req, 'Password page for upload to', key, getKeyTypeFromShare(req.params.shareType))
     res.send(renderPage(h(Password, { shareKey: key, notifyInvalidPassword: !!req.password, basePath: req.baseUrl, shareType: req.params.shareType === 's' ? 's' : 'share' })))
     return

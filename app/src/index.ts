@@ -115,7 +115,7 @@ async function resolveShare (req: RouteRequest, keyType: KeyType): Promise<Share
   if (slugLinksDisabled(keyType)) {
     return { ok: false, status: 404, reason: 'Slug links are disabled (IPP_ALLOW_SLUG_LINKS=false)' }
   }
-  if (!isKey(req.params.key)) {
+  if (!isKey(req.params.key, keyType)) {
     return { ok: false, status: 404, reason: 'Invalid key for ' + maskPath(req.path) }
   }
   const wait = shareLookupWait(req)

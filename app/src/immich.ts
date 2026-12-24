@@ -11,7 +11,6 @@ import {
   buildUrl,
   cachedPromise,
   copyUnlock,
-  fetchImmich,
   fetchImmichJson,
   fetchSharedLink,
   getConfigOption,
@@ -92,7 +91,7 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
   addResponseHeaders(res)
 
   // Check that the key is a valid format
-  if (!isKey(req.key)) {
+  if (!isKey(req.key, req.keyType)) {
     respondToInvalidRequest(res, 404, 'Wrong key format ' + maskKey(req.key))
     return
   }
@@ -114,7 +113,7 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // A password is required, but the visitor-provided one doesn't match
   if (sharedLinkRes.passwordRequired && req.password) {
-    invalidPasswordResponse(req.req, res, req.key)
+    invalidPasswordResponse(req.req, res, req.key, req.keyType)
   }
 
   // Don't cache password-protected albums
@@ -122,11 +121,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // Password required - show the visitor the password page
   if (sharedLinkRes.passwordRequired) {
-    // `req.key` is already sanitised at this point, but it never hurts to be explicit
-    const shareKey = req.key.replace(/[^\w-]/g, '')
     logShareView(req.req, 'Password page for', req.key, req.keyType)
     res.send(renderPage(h(Password, {
-      shareKey,
+      shareKey: req.key,
       notifyInvalidPassword: !!req.password,
       shareType: req.keyType === KeyType.slug ? 's' : 'share'
     })))
@@ -199,7 +196,8 @@ export function getShareByKey (key: string, password?: string, keyType: KeyType 
 }
 
 function shareCacheKey (key: string, keyType: KeyType, password?: string): string {
-  return `${keyType}:${key}:${password ?? ''}`
+  // JSON, as a slug can contain a colon
+  return JSON.stringify([keyType, key, password ?? ''])
 }
 
 /**
@@ -415,7 +413,7 @@ async function fetchTimeline (path: string, params: Record<string, string>, head
  * undefined on any failure.
  */
 export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
-  const cacheKey = `${asset.keyType}:${asset.key}:${asset.id}`
+  const cacheKey = JSON.stringify([asset.keyType, asset.key, asset.id])
   return cachedPromise(assetDetailCache, cacheKey, async () => {
     try {
       const { status, body } = await fetchImmichJson(assetFetchUrl(asset, ''), { headers: await authHeadersForAsset(asset) })
@@ -426,22 +424,6 @@ export function fetchAssetDetail (asset: Asset): Promise<Asset | undefined> {
     }
     return undefined
   })
-}
-
-/**
- * Get the content-type of a video, for the lightbox <video> element. Undefined
- * when Immich can't serve it, so one missing video doesn't break the share #119
- */
-export async function getVideoContentType (asset: Asset): Promise<string | undefined> {
-  try {
-    const res = await fetchImmich(assetFetchUrl(asset, '/video/playback'), { headers: await authHeadersForAsset(asset) }, 10_000)
-    // Only the header is needed; an unread body keeps the whole video download open
-    await res.body?.cancel()
-    return (res.ok && res.headers.get('Content-Type')) || undefined
-  } catch (e) {
-    log.warn('No content type for video ' + asset.id, e)
-    return undefined
-  }
 }
 
 /**

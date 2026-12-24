@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest'
+import crypto from 'crypto'
 import express from 'express'
 import type { Server } from 'http'
 import type { AddressInfo } from 'net'
@@ -11,12 +12,13 @@ import { setLogLevel } from '../src/utils/log'
   `gone` is not a share, `down` makes Immich unreachable, and anything else
   is a wrong password.
 */
-const fetchSharedLink = vi.fn(async (key: string, keyType: KeyType = KeyType.key, password?: string): Promise<SharedLinkResult> => {
+const immich = async (key: string, keyType: KeyType = KeyType.key, password?: string): Promise<SharedLinkResult> => {
   if (key === 'down') throw new Error('ECONNREFUSED')
   if (key === 'gone') return { valid: false }
   if (password === 'hunter2') return { valid: true, link: { key, keyType } as never }
   return { valid: true, passwordRequired: true }
-})
+}
+const fetchSharedLink = vi.fn(immich)
 
 vi.mock('../src/immich/share', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/immich/share')>()),
@@ -106,6 +108,12 @@ describe('unlockHandler', () => {
     expect(fetchSharedLink).toHaveBeenCalledWith('my-slug', KeyType.slug, 'hunter2')
   })
 
+  it.each(['new zealand 字😀', 'a.b/c:d', 'isNew', '__proto__'])('unlocks the slug %s, as Immich allows any characters', async slug => {
+    const v = visitor(app.base)
+    expect((await v.unlock(slug, 'hunter2', 's')).status).toBe(200)
+    expect(await v.stored(encodeURIComponent(slug))).toBe('hunter2')
+  })
+
   it('answers 404 for a share Immich does not know, and 503 when Immich is down', async () => {
     const v = visitor(app.base)
     expect((await v.unlock('gone', 'hunter2')).status).toBe(404)
@@ -117,6 +125,8 @@ describe('unlockHandler', () => {
     const bodies: unknown[] = [
       { key: '../../etc', password: 'hunter2' },
       { key: 'a b', password: 'hunter2' },
+      { key: '', password: 'hunter2', type: 's' },
+      { key: 'x'.repeat(513), password: 'hunter2', type: 's' },
       { key: 42, password: 'hunter2' },
       { key: 'abc', password: { nested: true } },
       { key: 'abc', password: '' },
@@ -172,6 +182,50 @@ describe('password limits', () => {
     expect((await v.unlock('reset-share', 'hunter2')).status).toBe(200)
     await v.unlock('reset-share', 'typo')
     expect((await v.unlock('reset-share', 'hunter2')).status).toBe(200)
+  })
+
+  /** One 50-byte key as Immich issues it, in every form that finds the same share. */
+  function spellings (): string[] {
+    const bytes = crypto.randomBytes(50)
+    const issued = bytes.toString('base64url')
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    const last = alphabet.indexOf(issued.at(-1)!) & ~3
+    const hex = bytes.toString('hex')
+    const all = [...[0, 1, 2, 3].map(bits => issued.slice(0, -1) + alphabet[last | bits]), hex, hex.toUpperCase()]
+    for (const key of all) expect(Buffer.from(key, key.length === 100 ? 'hex' : 'base64url')).toEqual(bytes)
+    expect(new Set(all).size).toBe(all.length)
+    return all
+  }
+
+  it('counts every spelling of a key as one share', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '3' } })
+    const v = visitor(app.base, '198.51.100.30')
+    const all = spellings()
+    for (let i = 0; i < 3; i++) expect((await v.unlock(all[i], 'guess')).status).toBe(401)
+    for (const key of all) expect((await v.unlock(key, 'hunter2')).status).toBe(429)
+    expect((await v.unlock(spellings()[0], 'hunter2')).status).toBe(200)
+  })
+
+  it('stops guesses sent at the same moment', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '5' } })
+    fetchSharedLink.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      return { valid: true, passwordRequired: true }
+    })
+    const v = visitor(app.base, '198.51.100.31')
+    const statuses = await Promise.all(Array.from({ length: 30 }, (_, i) => v.unlock('parallel', 'guess' + i).then(res => res.status)))
+    fetchSharedLink.mockImplementation(immich)
+    expect(statuses.filter(status => status === 401)).toHaveLength(5)
+    expect(statuses.filter(status => status === 429)).toHaveLength(25)
+  })
+
+  it('counts neither a right password nor a failed lookup', async () => {
+    loadConfig({ env: { IPP_PASSWORD_MAX_ATTEMPTS: '2', IPP_PASSWORD_MAX_ATTEMPTS_PER_SHARE: '3' } })
+    const v = visitor(app.base, '198.51.100.32')
+    for (let i = 0; i < 6; i++) {
+      expect((await v.unlock('counted', 'hunter2')).status).toBe(200)
+      expect((await v.unlock('down', 'hunter2')).status).toBe(503)
+    }
   })
 })
 

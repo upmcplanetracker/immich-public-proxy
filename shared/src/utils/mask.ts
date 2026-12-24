@@ -11,6 +11,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  */
 export function maskKey (key: string | undefined | null): string {
   if (!key) return String(key)
+  // A slug can hold any character, a line break that would forge a log line included
+  key = key.replace(/\p{C}/gu, '?')
   return key.length <= 6 ? key.slice(0, 2) + '…' : key.slice(0, 6) + '…'
 }
 

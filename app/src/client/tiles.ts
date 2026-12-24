@@ -1,9 +1,9 @@
 // Per-tile DOM construction: anchor, image, thumbhash blur background, video
 // play icon, motion-photo badge, selection checkmark, click + long-press.
 
-// Runtime URL resolved by Express static, not a TS-resolvable module path.
+// Relative to this file's own versioned URL, see lightbox.ts
 // @ts-expect-error - browser-only ESM URL
-import { thumbHashToDataURL } from '/share/static/thumbhash/thumbhash.js'
+import { thumbHashToDataURL } from '../../thumbhash/thumbhash.js'
 
 import { state, LONG_PRESS_MS } from './state.js'
 import { CHECK_SVG, ICON_MOTION_BADGE } from './icons.js'

@@ -1,4 +1,5 @@
 import cookieSession from 'cookie-session'
+import { createHash } from 'crypto'
 import { NextFunction, Request, Response } from 'express-serve-static-core'
 import { decrypt, encrypt, sessionKey } from './encrypt'
 import { isKey } from './immich/client'
@@ -77,6 +78,9 @@ export function sessionMiddleware ({ name, path = '/' }: SessionOptions) {
   }
 }
 
+/** Where a share's unlock is in the session. Prefixed, as a slug could be a name the session object uses itself. */
+const unlockName = (key: string) => 'u:' + key
+
 /** A decrypted unlock entry, or undefined when the entry is missing, tampered with or expired. */
 function readUnlock (entry: unknown, now = Date.now()): { password: string, expires: number } | undefined {
   if (!entry || typeof entry !== 'object') return undefined
@@ -98,7 +102,7 @@ function readUnlock (entry: unknown, now = Date.now()): { password: string, expi
 export function decodeCookie (req: Request, _res: Response, next: NextFunction) {
   const shareKey = req.params.key
   if (typeof shareKey === 'string' && shareKey) {
-    const unlock = readUnlock(req.session?.[shareKey])
+    const unlock = readUnlock(req.session?.[unlockName(shareKey)])
     if (unlock) req.password = unlock.password
   }
   next()
@@ -116,7 +120,7 @@ export function decodeCookie (req: Request, _res: Response, next: NextFunction) 
  */
 export function storeUnlock (req: Request, key: string, password: string) {
   if (!req.session) return
-  req.session[key] = encrypt(JSON.stringify({ password, expires: Date.now() + UNLOCK_TTL_MS }))
+  req.session[unlockName(key)] = encrypt(JSON.stringify({ password, expires: Date.now() + UNLOCK_TTL_MS }))
   pruneUnlocks(req.session)
 }
 
@@ -141,8 +145,9 @@ function pruneUnlocks (session: Record<string, unknown>) {
  * keeps its expiry, so a second key can't outlive the unlock it came from.
  */
 export function copyUnlock (req: Request, fromKey: string, toKey: string) {
-  if (fromKey === toKey || !req.session?.[fromKey]) return
-  req.session[toKey] = req.session[fromKey]
+  const entry = req.session?.[unlockName(fromKey)]
+  if (fromKey === toKey || !req.session || !entry) return
+  req.session[unlockName(toKey)] = entry
   pruneUnlocks(req.session)
 }
 
@@ -155,33 +160,77 @@ export function copyUnlock (req: Request, fromKey: string, toKey: string) {
     per share     IPP_PASSWORD_MAX_ATTEMPTS_PER_SHARE from all visitors together,
                   so guessing from many addresses doesn't multiply the budget
 
-  Both count within IPP_PASSWORD_LOCKOUT_MINUTES from the first failure.
+  Both count within IPP_PASSWORD_LOCKOUT_MINUTES from the first failure. A guess
+  is counted before Immich is asked and taken back if it was right, so guesses
+  sent at the same moment can't all pass the check before the first is counted.
 */
 const lockoutMs = () => getNumericConfigOption('ipp.passwordLockoutMinutes', 15) * 60_000
 const visitorFailures = new FailureLimiter(() => getNumericConfigOption('ipp.passwordMaxAttempts', 10), lockoutMs)
 const shareFailures = new FailureLimiter(() => getNumericConfigOption('ipp.passwordMaxAttemptsPerShare', 50), lockoutMs)
 
-function visitorKey (req: Request, key: string): string {
-  return addressBucket(req.ip) + ' ' + key
+/**
+ * What the limits count a share as. Immich finds a key by its bytes, which many
+ * spellings decode to: the last base64url character has unused bits, and in the
+ * 100-character hex form each letter can be either case. Counted as written,
+ * each spelling would get attempts of its own (upstream's GHSA-mjj4-p2jx-fmg2).
+ * A slug is matched exactly. Hashed, so a long key takes no more memory.
+ */
+function countedShare (key: string, keyType: KeyType): string {
+  const share = keyType === KeyType.key ? Buffer.from(key, key.length === 100 ? 'hex' : 'base64url').toString('hex') : key
+  return createHash('sha256').update(JSON.stringify([keyType, share])).digest('base64')
 }
 
-/** Seconds until this visitor may try a password for `key` again, or 0. */
-function unlockWait (req: Request, key: string): number {
-  return Math.max(visitorFailures.retryAfter(visitorKey(req, key)), shareFailures.retryAfter(key))
+/** One guess at a share's password, counted against both limits as soon as it is made. */
+class Guess {
+  private readonly share: string
+  private readonly visitor: string
+  private visitorReached = false
+  private shareReached = false
+
+  constructor (private readonly req: Request, private readonly key: string, keyType: KeyType) {
+    this.share = countedShare(key, keyType)
+    this.visitor = addressBucket(req.ip) + ' ' + this.share
+  }
+
+  /** Seconds until this visitor may try again, or 0. */
+  wait (): number {
+    return Math.max(visitorFailures.retryAfter(this.visitor), shareFailures.retryAfter(this.share))
+  }
+
+  count (): void {
+    this.visitorReached = visitorFailures.fail(this.visitor)
+    this.shareReached = shareFailures.fail(this.share)
+  }
+
+  /** It was not a wrong password after all. */
+  takeBack (): void {
+    visitorFailures.undo(this.visitor)
+    shareFailures.undo(this.share)
+  }
+
+  /** It was right, which also clears the visitor's earlier typos. */
+  accept (): void {
+    visitorFailures.reset(this.visitor)
+    shareFailures.undo(this.share)
+  }
+
+  /** It was wrong: log it, and any limit it reached. */
+  logWrong (): void {
+    logWrongPassword(this.req, this.key, this.visitorReached, this.shareReached)
+  }
 }
 
-/** Count one wrong password for `key` from this visitor, and log when a limit is reached. */
-function recordFailure (req: Request, key: string) {
+function logWrongPassword (req: Request, key: string, visitorReached: boolean, shareReached: boolean) {
   const from = req.ip || 'unknown'
   const shareLog = log.child('share')
   shareLog.warn('Invalid password for share ' + maskKey(key) + ' from ' + from)
   countMetric('ipp_wrong_passwords_total')
   const minutes = getNumericConfigOption('ipp.passwordLockoutMinutes', 15)
-  if (visitorFailures.fail(visitorKey(req, key))) {
+  if (visitorReached) {
     countMetric('ipp_lockouts_total', 'password_visitor')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from ' + addressBucket(req.ip) + '; unlocking refused for ' + minutes + ' min')
   }
-  if (shareFailures.fail(key)) {
+  if (shareReached) {
     countMetric('ipp_lockouts_total', 'password_share')
     shareLog.warn('Too many wrong passwords for share ' + maskKey(key) + ' from all visitors; unlocking refused for everyone for ' + minutes + ' min')
   }
@@ -203,12 +252,12 @@ function recordFailure (req: Request, key: string) {
  */
 export async function unlockHandler (req: Request, res: Response): Promise<void> {
   const { key, password, type } = req.body ?? {}
-  if (typeof key !== 'string' || !isKey(key) || typeof password !== 'string' || !password ||
+  const keyType = type === 's' ? KeyType.slug : KeyType.key
+  if (typeof key !== 'string' || !isKey(key, keyType) || typeof password !== 'string' || !password ||
     password.length > MAX_PASSWORD_LENGTH || (type !== undefined && type !== 'share' && type !== 's')) {
     res.status(400).send()
     return
   }
-  const keyType = type === 's' ? KeyType.slug : KeyType.key
   if (slugLinksDisabled(keyType)) {
     res.status(404).send()
     return
@@ -220,7 +269,8 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     return
   }
 
-  const wait = unlockWait(req, key)
+  const guess = new Guess(req, key, keyType)
+  const wait = guess.wait()
   if (wait > 0) {
     log.child('share').debug('Refused unlock for share ' + maskKey(key) + ' from ' + (req.ip || 'unknown') + ': locked out for ' + wait + ' s')
     res.set('Retry-After', String(wait))
@@ -228,26 +278,29 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     return
   }
 
+  guess.count()
   let result
   try {
     result = await fetchSharedLink(key, keyType, password)
   } catch (e) {
+    guess.takeBack()
     log.child('share').error('Could not check a password for share ' + maskKey(key) + ' with Immich', e)
     countMetric('ipp_immich_unavailable_total')
     res.status(503).send()
     return
   }
   if (!result.valid) {
+    guess.takeBack()
     recordShareMiss(req)
     res.status(404).send()
     return
   }
   if (result.passwordRequired) {
-    recordFailure(req, key)
+    guess.logWrong()
     res.status(401).send()
     return
   }
-  visitorFailures.reset(visitorKey(req, key))
+  guess.accept()
   storeUnlock(req, key, password)
   res.send()
 }
@@ -258,8 +311,10 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
  * again. The caller still renders the password page. Counted like any wrong
  * password, so this path can't be used to test guesses either.
  */
-export function invalidPasswordResponse (req: Request, res: Response, key: string) {
-  recordFailure(req, key)
+export function invalidPasswordResponse (req: Request, res: Response, key: string, keyType: KeyType = KeyType.key) {
+  const guess = new Guess(req, key, keyType)
+  guess.count()
+  guess.logWrong()
   res.status(401)
-  if (req.session) delete req.session[key]
+  if (req.session) delete req.session[unlockName(key)]
 }

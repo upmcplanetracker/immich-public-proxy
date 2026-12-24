@@ -84,6 +84,8 @@ interface UploadRow {
   // Ends a retry wait early
   wake?: () => void
   cancelled: boolean
+  // The batch whose counts include this row
+  batch: number
 }
 
 /*
@@ -91,6 +93,8 @@ interface UploadRow {
   batch is still sending join it; the first file after a batch has finished
   starts a new one.
 */
+// Goes up each time the counts start again
+let batch = 0
 const stats = { total: 0, remaining: 0, uploaded: 0, errors: 0, duplicates: 0 }
 
 function updateSummary () {
@@ -233,13 +237,20 @@ function addRow (source: UploadSource, type: string): UploadRow {
   li.appendChild(line)
   listEl.appendChild(li)
 
-  const row: UploadRow = { source, type, li, icon, action, cancelled: false }
+  const row: UploadRow = { source, type, li, icon, action, cancelled: false, batch }
   setState(row, 'pending')
   setAction(row, 'cancel')
   action.addEventListener('click', () => {
     if (action.dataset.kind === 'retry') {
-      // A retried file rejoins the batch on screen
-      stats.errors--
+      if (row.batch === batch) {
+        // Still an error of the batch on screen
+        stats.errors--
+      } else {
+        // Its batch has gone from the counts, so it joins this one as a new file
+        startBatchIfIdle()
+        row.batch = batch
+        stats.total++
+      }
       queue(row)
       return
     }
@@ -456,6 +467,7 @@ async function sendInChunks (row: UploadRow, file: Blob): Promise<'gone' | undef
 function startBatchIfIdle () {
   if (stats.remaining > 0) return
   stats.total = stats.uploaded = stats.errors = stats.duplicates = 0
+  batch++
 }
 
 /** Put a row in the send queue and count it as remaining. Resolves when it is done, whatever the outcome. */
