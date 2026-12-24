@@ -53,6 +53,8 @@ COPY --from=builder --chown=root:root /ipp/app/package.json ./
 COPY --from=builder --chown=root:root /ipp/prod_modules ./node_modules
 COPY --from=builder --chown=root:root /ipp/app/dist ./dist
 COPY --from=builder --chown=root:root /ipp/app/public ./public
+# The AGPL requires its text to ship with every copy.
+COPY --chown=root:root LICENSE ./
 
 # The code is root-owned and the app runs as node, so a compromised process
 # cannot rewrite it; nothing writes to disk at runtime. The explicit --chown

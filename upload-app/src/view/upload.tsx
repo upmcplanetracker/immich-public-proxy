@@ -1,4 +1,4 @@
-import { jsonForInlineScript, ThemeScript } from '@ipp/core'
+import { jsonForInlineScript, SourceLink, ThemeScript } from '@ipp/core'
 import { ICON_ARROW_LEFT, ICON_CLOUD_UPLOAD } from '../shared/icons'
 import { ARCHIVE_ACCEPT, UPLOAD_ACCEPT, UploadPageConfig } from '../shared/upload'
 import { ASSET_VERSION } from '../version'
@@ -75,6 +75,7 @@ export function UploadPage ({ config, basePath, galleryLink, notice }: UploadPag
             <ul id="upload-list"></ul>
           </section>
         </main>
+        <SourceLink/>
         <div id="upload-drop" hidden>
           <Icon path={ICON_CLOUD_UPLOAD} class="upload-drop-icon"/>
           <p>Drop files to upload</p>
