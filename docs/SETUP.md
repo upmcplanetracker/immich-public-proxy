@@ -8,7 +8,9 @@ Deployment, sharing and development notes. The full list of environment variable
 2026-12-21). The fork's version is **v1.1.6**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
-Both are licensed under AGPL-3.0, which requires a fork to keep the same license.
+Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery and upload
+pages link to this fork's source code, because the AGPL requires a modified version to offer it to its visitors. If you
+change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at your own copy.
 
 ### Only in this fork
 

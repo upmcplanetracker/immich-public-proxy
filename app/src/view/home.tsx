@@ -1,3 +1,5 @@
+import { SOURCE_URL } from '@ipp/core'
+
 export function Home () {
   return (
     <html lang="en">
@@ -27,7 +29,7 @@ export function Home () {
       </head>
       <body>
         <div class="container">
-          <a href="https://github.com/upmcplanetracker/immich-public-proxy">
+          <a href={SOURCE_URL}>
             <img src="/share/static/images/ipp.svg" alt=""/>
           </a>
         </div>

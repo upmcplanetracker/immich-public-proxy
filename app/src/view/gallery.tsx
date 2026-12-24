@@ -1,4 +1,4 @@
-import { AssetType, jsonForInlineScript, ThemeScript } from '@ipp/core'
+import { AssetType, jsonForInlineScript, SourceLink, ThemeScript } from '@ipp/core'
 import { ArchiveFormat, GalleryItem, LightboxConfig, MetadataConfig, GroupByDateMode } from '../shared/types'
 import { ASSET_VERSION } from '../version'
 
@@ -186,6 +186,7 @@ export function Gallery (props: GalleryProps) {
             </button>}
           </div>
         )}
+        <SourceLink/>
         {/* Init params for web.js (read at module load). Using a JSON script
             block avoids the cross-script-type coordination problems that come
             with mixing classic and module scripts. */}
