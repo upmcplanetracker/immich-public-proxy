@@ -137,7 +137,7 @@ describe('tagUploads', () => {
     vi.stubGlobal('fetch', immich.fetch)
     const summary = await tagUploads(options())
     expect(summary.named.has('bob')).toBe(false)
-    expect(lines[0]).toBe('Found 5 files starting with "ipp_upload_".')
+    expect(lines).toContain('Found 5 files starting with "ipp_upload_".')
   })
 
   it.each([[3, 0], [3, 1], [3, 2], [5, 0]])('finds the same files on Immich %i.%i', async (major, minor) => {
@@ -146,6 +146,9 @@ describe('tagUploads', () => {
     const summary = await tagUploads(options())
     expect([...summary.named.values()].flat()).toHaveLength(3)
     expect(summary.anonymous + summary.unreadable).toBe(2)
+    const older = major === 3 && minor < 2
+    expect(lines[0]).toBe('Immich ' + major + '.' + minor + '.0, API set: ' + (older ? 'before 3.2 (search by filename and page)' : '3.2 and newer (search by filter and cursor)'))
+    expect(lines.some(line => /consider updating/.test(line))).toBe(major < 4)
   })
 
   it('tags with --apply, and a second run tags nothing new', async () => {

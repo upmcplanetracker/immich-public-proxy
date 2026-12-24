@@ -317,6 +317,16 @@ function isPong (body: string): boolean {
 // Minimum Immich server version IPP is compatible with
 export const MIN_IMMICH_VERSION: ImmichVersion = { major: 3, minor: 0, patch: 0 }
 
+/** Older major versions still work, but are worth updating from. */
+const RECOMMENDED_IMMICH_MAJOR = 4
+
+/** A suggestion to update for an Immich that works but is behind, or undefined. */
+export function immichUpdateNote (version: Pick<ImmichVersion, 'major'>): string | undefined {
+  return version.major < RECOMMENDED_IMMICH_MAJOR
+    ? 'Immich is older than ' + RECOMMENDED_IMMICH_MAJOR + '.0. It still works here, but consider updating it.'
+    : undefined
+}
+
 const formatVersion = (v: ImmichVersion) => `${v.major}.${v.minor}.${v.patch}`
 
 /**
@@ -382,6 +392,10 @@ export async function enforceMinimumImmichVersion (): Promise<void> {
         const waited = Math.round((Date.now() - started) / 1000)
         log.info('Connected to Immich ' + formatVersion(version) +
           (attempt > 1 ? ' after ' + attempt + ' attempts (' + waited + ' s)' : ''))
+        // Shares, photos and uploads need no newer call than the oldest supported version has
+        log.info('API set: Immich ' + formatVersion(MIN_IMMICH_VERSION) + ' and newer (the same calls for every supported version)')
+        const note = immichUpdateNote(version)
+        if (note) log.info(note)
         return
       }
       if (res.status < 500) {

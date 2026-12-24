@@ -14,7 +14,7 @@
 
 import 'dotenv/config'
 import { parseArgs } from 'util'
-import { apiUrl, ConfigError, connectionHint, describeError, loadConfig } from '@ipp/core'
+import { apiUrl, ConfigError, connectionHint, describeError, immichUpdateNote, loadConfig } from '@ipp/core'
 import { fieldSeparator, filenamePrefix } from './config'
 import { isUsableSeparator, readUploadFilename, storedPrefix } from './filename'
 
@@ -139,12 +139,18 @@ interface SearchReply {
 /**
  * Whether Immich takes a search as a `filter` with a `cursor`. It has since
  * 3.2.0, which deprecated the older fields; they and `filter` can't be mixed.
+ * Reports the version and the choice.
  */
-async function hasSearchFilter (apiKey: string): Promise<boolean> {
-  const version = await immich<{ major?: unknown, minor?: unknown }>(apiKey, 'GET', '/server/version')
+async function hasSearchFilter (apiKey: string, print: TagOptions['print']): Promise<boolean> {
+  const version = await immich<{ major?: unknown, minor?: unknown, patch?: unknown }>(apiKey, 'GET', '/server/version')
   const { major, minor } = version ?? {}
   if (typeof major !== 'number' || typeof minor !== 'number') throw new ImmichError('GET /server/version gave no version. Check IMMICH_URL.')
-  return major > 3 || (major === 3 && minor >= 2)
+  const filtered = major > 3 || (major === 3 && minor >= 2)
+  print('Immich ' + major + '.' + minor + '.' + (version.patch ?? 0) + ', API set: ' +
+    (filtered ? '3.2 and newer (search by filter and cursor)' : 'before 3.2 (search by filename and page)'))
+  const note = immichUpdateNote({ major })
+  if (note) print(note)
+  return filtered
 }
 
 /**
@@ -153,12 +159,12 @@ async function hasSearchFilter (apiKey: string): Promise<boolean> {
  * partners' photos, so each result is checked here. Trashed assets and the
  * hidden video half of a motion photo are left out.
  */
-async function findUploads (apiKey: string, prefix: string): Promise<Asset[]> {
+async function findUploads (apiKey: string, prefix: string, print: TagOptions['print']): Promise<Asset[]> {
   const me = await immich<{ id: string }>(apiKey, 'GET', '/users/me')
   if (typeof me?.id !== 'string') throw new ImmichError('GET /users/me gave no user id. Check IMMICH_URL.')
   // By id: an upload arriving during the search moves an asset onto the next page, to be listed twice
   const found = new Map<string, Asset>()
-  const filtered = await hasSearchFilter(apiKey)
+  const filtered = await hasSearchFilter(apiKey, print)
   let page = 1
   let cursor: string | undefined
   const cursors = new Set<string>()
@@ -199,7 +205,7 @@ export async function tagUploads (options: TagOptions): Promise<TagSummary> {
   const { apiKey, apply, parent, prefix, separator, print } = options
   const summary: TagSummary = { named: new Map(), anonymous: 0, unreadable: 0, tagged: 0 }
 
-  const uploads = await findUploads(apiKey, prefix)
+  const uploads = await findUploads(apiKey, prefix, print)
   print('Found ' + files(uploads.length) + ' starting with "' + prefix + '".')
   for (const asset of uploads) {
     const stored = readUploadFilename(asset.originalFileName, prefix, separator)
