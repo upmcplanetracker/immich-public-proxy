@@ -46,6 +46,11 @@ export function askName (): boolean {
   return getConfigOption('ipp.upload.askName', true) !== false
 }
 
+/** Whether the upload page takes archives, from `ipp.upload.archives`. */
+export function acceptArchives (): boolean {
+  return getConfigOption('ipp.upload.archives', true) !== false
+}
+
 /**
  * The string that ends each visitor field in a stored filename, from
  * `ipp.upload.fieldSeparator`. The default when the configured value could be

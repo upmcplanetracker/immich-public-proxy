@@ -1,5 +1,5 @@
 // The upload page: the placeholder button and dropping files on the page
-// feed one queue. Each file is its own request, or its own run of requests
+// feed one queue. An archive is unpacked here, and its photos join the queue. Each file is its own request, or its own run of requests
 // when it is sent in chunks, so one failure is one file.
 // The panel follows Immich's own upload panel: summary lines, then one row
 // per file with a status icon, a progress bar while sending, and the error.
@@ -7,6 +7,7 @@
 // Nothing here reads a file's contents; the bytes go straight from the File
 // to the request body.
 
+import { ArchiveError, archiveKind, readArchive } from './archive.js'
 import { createLimiter } from '../shared/limiter.js'
 import { fileType, formatSize, isUploadableName, isUploadableType } from '../shared/upload.js'
 import { readReply } from '../shared/reply.js'
@@ -37,6 +38,8 @@ const MAX_STALLED_CHUNKS = 5
 const STALL_MS = 2 * 60_000
 // After the last byte, how long the answer may take: a buffering CDN still has to pass the body on
 const ANSWER_MS = 15 * 60_000
+// Photos unpacked from a tar.gz that may wait in memory to be sent
+const UNPACKED_AHEAD = 3
 const TRY_LATER = 'Could not be sent. Try again later.'
 
 const config = JSON.parse(document.getElementById('upload-init')?.textContent || '{}') as UploadPageConfig
@@ -59,9 +62,21 @@ const STATE_ICONS: Record<RowState, string> = {
   error: ICON_ALERT_CIRCLE
 }
 
+/** Where a row's bytes come from: a chosen file, or one inside an archive. */
+interface UploadSource {
+  name: string
+  size: number
+  /** Milliseconds since the epoch, when known */
+  modified?: number
+  /** The bytes, unpacked first if need be. Asked for when the file's turn comes, and again on a retry. */
+  open: () => Promise<Blob>
+}
+
 interface UploadRow {
-  file: File
+  source: UploadSource
   type: string
+  // The opened bytes, while they are being sent
+  file?: Blob
   li: HTMLLIElement
   icon: HTMLElement
   action: HTMLButtonElement
@@ -128,7 +143,7 @@ function setState (row: UploadRow, state: RowState) {
 function setAction (row: UploadRow, kind: 'cancel' | 'retry' | 'dismiss') {
   const labels = { cancel: 'Cancel', retry: 'Retry', dismiss: 'Dismiss' }
   row.action.dataset.kind = kind
-  row.action.setAttribute('aria-label', labels[kind] + ' ' + row.file.name)
+  row.action.setAttribute('aria-label', labels[kind] + ' ' + row.source.name)
   row.action.title = labels[kind]
   row.action.innerHTML = iconSvg(kind === 'retry' ? ICON_RESTART : ICON_CLOSE)
 }
@@ -175,6 +190,15 @@ function freshenBackLink () {
   back.href = url.toString()
 }
 
+/** A line under the row that is not an error, such as what an archive held. */
+function showNote (row: UploadRow, message: string) {
+  clearDetail(row)
+  const p = document.createElement('p')
+  p.className = 'upload-row-detail upload-row-note'
+  p.textContent = message
+  row.li.appendChild(p)
+}
+
 /** Record a finished row: its state, its counter, and the button it keeps. */
 function finish (row: UploadRow, state: 'done' | 'duplicate' | 'error', message?: string, retryable = false) {
   setState(row, state)
@@ -192,7 +216,7 @@ function finish (row: UploadRow, state: 'done' | 'duplicate' | 'error', message?
 }
 
 /** Build the panel row for one file: status icon, name, and its button. */
-function addRow (file: File, type: string): UploadRow {
+function addRow (source: UploadSource, type: string): UploadRow {
   const li = document.createElement('li')
   li.className = 'upload-row'
   const line = document.createElement('div')
@@ -201,7 +225,7 @@ function addRow (file: File, type: string): UploadRow {
   icon.className = 'upload-row-icon'
   const name = document.createElement('span')
   name.className = 'upload-row-name'
-  name.textContent = file.name
+  name.textContent = source.name
   const action = document.createElement('button')
   action.type = 'button'
   action.className = 'upload-row-action'
@@ -209,7 +233,7 @@ function addRow (file: File, type: string): UploadRow {
   li.appendChild(line)
   listEl.appendChild(li)
 
-  const row: UploadRow = { file, type, li, icon, action, cancelled: false }
+  const row: UploadRow = { source, type, li, icon, action, cancelled: false }
   setState(row, 'pending')
   setAction(row, 'cancel')
   action.addEventListener('click', () => {
@@ -236,7 +260,7 @@ type Attempt = Verdict | { outcome: 'cancelled' }
 function trackProgress (row: UploadRow): (loaded: number) => void {
   const started = Date.now()
   return loaded => {
-    const total = row.file.size
+    const total = row.source.size
     const percent = total > 0 ? Math.round((loaded / total) * 100) : 0
     const seconds = (Date.now() - started) / 1000
     const speed = seconds > 0 ? loaded / seconds : 0
@@ -325,10 +349,10 @@ async function withRetries (row: UploadRow, send: () => Promise<Attempt>): Promi
 
 /** The file's name and timestamps, as the query string of the request that sends it. */
 function fileQuery (row: UploadRow): URLSearchParams {
-  const modified = new Date(row.file.lastModified || Date.now())
+  const modified = new Date(row.source.modified || Date.now())
   // Some file providers report nonsense, which toISOString throws on
   const timestamp = (isNaN(modified.getTime()) ? new Date() : modified).toISOString()
-  const query = new URLSearchParams({ filename: row.file.name, fileCreatedAt: timestamp, fileModifiedAt: timestamp })
+  const query = new URLSearchParams({ filename: row.source.name, fileCreatedAt: timestamp, fileModifiedAt: timestamp })
   // Read when the file is sent, so a name typed after choosing the files still counts
   const uploader = nameEl?.value.trim()
   if (uploader) query.set('uploader', uploader)
@@ -337,13 +361,31 @@ function fileQuery (row: UploadRow): URLSearchParams {
 
 /** Record the server's answer to a file's last request. */
 function finishSent (row: UploadRow, reply: ReplyBody) {
+  // Unpacked bytes are kept for a retry only until the file is in
+  row.source.open = () => Promise.reject(new Error('Already sent'))
   finish(row, reply.status === 'duplicate' ? 'duplicate' : 'done')
 }
 
-/** Send one file and record the result on its row. */
+/** Open one file, send it, and let go of its bytes. */
 async function sendFile (row: UploadRow) {
-  if (config.chunkSize > 0 && row.file.size > config.chunkSize) {
-    for (let restarts = 0; await sendInChunks(row) === 'gone'; restarts++) {
+  setState(row, 'started')
+  try {
+    row.file = await row.source.open()
+  } catch (e) {
+    if (!row.cancelled) finish(row, 'error', e instanceof ArchiveError ? e.message : 'The file could not be read')
+    return
+  }
+  try {
+    if (!row.cancelled) await sendOpened(row, row.file)
+  } finally {
+    row.file = undefined
+  }
+}
+
+/** Send one file and record the result on its row. */
+async function sendOpened (row: UploadRow, file: Blob) {
+  if (config.chunkSize > 0 && row.source.size > config.chunkSize) {
+    for (let restarts = 0; await sendInChunks(row, file) === 'gone'; restarts++) {
       if (restarts < RESTARTS) continue
       finish(row, 'error', 'Upload was interrupted. Try again.', true)
       return
@@ -352,7 +394,7 @@ async function sendFile (row: UploadRow) {
   }
   const reply = await withRetries(row, () => {
     showProgress(row, '0%', 0)
-    return request(row, 'POST', config.uploadUrl + '?' + fileQuery(row).toString(), row.file, 'stored', trackProgress(row))
+    return request(row, 'POST', config.uploadUrl + '?' + fileQuery(row).toString(), file, 'stored', trackProgress(row))
   })
   if (reply && reply !== 'gone') finishSent(row, reply)
 }
@@ -368,9 +410,9 @@ function uploadToken (): string {
  * restarted, or the upload sat idle too long. The file then has to be sent
  * from the start, as Immich cannot resume one.
  */
-async function sendInChunks (row: UploadRow): Promise<'gone' | undefined> {
+async function sendInChunks (row: UploadRow, file: Blob): Promise<'gone' | undefined> {
   const query = fileQuery(row)
-  query.set('size', String(row.file.size))
+  query.set('size', String(row.source.size))
   // A start whose reply was lost then gets the same upload, not a second one holding the share's budget
   query.set('token', uploadToken())
   showProgress(row, '0%', 0)
@@ -384,7 +426,7 @@ async function sendInChunks (row: UploadRow): Promise<'gone' | undefined> {
     let stalled = 0
     for (let offset = 0; ;) {
       const from = offset
-      const chunk = row.file.slice(from, from + chunkSize)
+      const chunk = file.slice(from, from + chunkSize)
       const reply = await withRetries(row, () => request(row, 'PUT', uploadUrl + '?offset=' + from, chunk, 'chunk', loaded => progress(from + loaded)))
       if (!reply) return
       if (reply === 'gone') {
@@ -416,15 +458,15 @@ function startBatchIfIdle () {
   stats.total = stats.uploaded = stats.errors = stats.duplicates = 0
 }
 
-/** Put a row in the send queue and count it as remaining. */
-function queue (row: UploadRow) {
+/** Put a row in the send queue and count it as remaining. Resolves when it is done, whatever the outcome. */
+function queue (row: UploadRow): Promise<void> {
   row.cancelled = false
   setState(row, 'pending')
   setAction(row, 'cancel')
   clearDetail(row)
   stats.remaining++
   updateSummary()
-  run(() => row.cancelled ? Promise.resolve() : sendFile(row)).catch(() => {
+  return run(() => row.cancelled ? Promise.resolve() : sendFile(row)).catch(() => {
     // Otherwise the row would say "pending" for good while the summary counts it as processed
     if (!row.cancelled) finish(row, 'error', TRY_LATER, true)
   }).finally(() => {
@@ -435,21 +477,93 @@ function queue (row: UploadRow) {
   })
 }
 
-/** Queue files. Anything the server would refuse anyway is refused here, before it costs the visitor's uplink. */
+const isMedia = (name: string, type: string) => isUploadableType(type) && isUploadableName(name)
+
+/**
+ * Add a row and queue it. Anything the server would refuse anyway is refused
+ * here, before it costs the visitor's uplink. Resolves when the file is done.
+ */
+function queueSource (source: UploadSource, type: string): Promise<void> {
+  const row = addRow(source, type)
+  stats.total++
+  if (!isMedia(source.name, type)) {
+    finish(row, 'error', 'Only photos and videos can be sent')
+  } else if (source.size > config.maxFileSize) {
+    finish(row, 'error', 'Larger than the ' + formatSize(config.maxFileSize) + ' limit')
+  } else {
+    return queue(row)
+  }
+  return Promise.resolve()
+}
+
+/**
+ * Unpack an archive and queue the photos and videos in it. The archive has a
+ * row of its own, which counts as remaining until everything in it is queued;
+ * cancelling that leaves the files already queued to be sent.
+ */
+async function unpack (file: File) {
+  const row = addRow({ name: file.name, size: file.size, open: async () => file }, '')
+  const cancelled = new Promise<void>(resolve => { row.wake = resolve })
+  stats.total++
+  stats.remaining++
+  setState(row, 'started')
+  showNote(row, 'Unpacking')
+  let found = 0
+  let others = 0
+  const unsent = new Set<Promise<void>>()
+  try {
+    const wants = (name: string, size: number) => isMedia(name, fileType(name, '')) && size <= config.maxFileSize
+    for await (const entry of readArchive(file, file.name, { wants, maxSize: config.maxFileSize })) {
+      if (row.cancelled) break
+      const type = fileType(entry.name, '')
+      if (!isMedia(entry.name, type)) {
+        others++
+        continue
+      }
+      found++
+      const { name, size, modified, open } = entry
+      const sent = queueSource({ name, size, modified, open: open ?? (() => Promise.reject(new Error('Not unpacked'))) }, type)
+      showNote(row, 'Unpacking: ' + countOf(found) + ' so far')
+      if (!entry.inMemory) continue
+      unsent.add(sent)
+      sent.finally(() => unsent.delete(sent))
+      while (unsent.size >= UNPACKED_AHEAD && !row.cancelled) await Promise.race([...unsent, cancelled])
+    }
+    if (!row.cancelled) {
+      if (found === 0) throw new ArchiveError('There are no photos or videos in it')
+      // An archive is not a file sent, so it leaves the count
+      stats.total--
+      setState(row, 'done')
+      setAction(row, 'dismiss')
+      showNote(row, 'Found ' + countOf(found) + (others ? '. Left out ' + others + (others === 1 ? ' other file' : ' other files') : ''))
+    }
+  } catch (e) {
+    if (!row.cancelled) finish(row, 'error', (e instanceof ArchiveError ? e.message : 'The archive could not be read') + (found ? ' (' + countOf(found) + ' found before that)' : ''))
+  } finally {
+    if (row.cancelled) stats.total--
+    stats.remaining--
+    updateSummary()
+  }
+}
+
+function countOf (files: number): string {
+  return files + (files === 1 ? ' photo or video' : ' photos and videos')
+}
+
+/** Queue chosen or dropped files, unpacking the archives among them. */
 function queueFiles (files: File[]) {
   if (!files.length) return
   startBatchIfIdle()
   panelEl.hidden = false
   for (const file of files) {
-    const type = fileType(file.name, file.type)
-    const row = addRow(file, type)
-    stats.total++
-    if (!isUploadableType(type) || !isUploadableName(file.name)) {
-      finish(row, 'error', 'Only photos and videos can be sent')
-    } else if (file.size > config.maxFileSize) {
-      finish(row, 'error', 'Larger than the ' + formatSize(config.maxFileSize) + ' limit')
+    const kind = config.archives ? archiveKind(file.name) : undefined
+    if (kind === 'supported') {
+      unpack(file)
+    } else if (kind === 'unsupported') {
+      stats.total++
+      finish(addRow({ name: file.name, size: file.size, open: async () => file }, ''), 'error', 'Only zip, tar, tar.gz and gz archives can be unpacked here')
     } else {
-      queue(row)
+      queueSource({ name: file.name, size: file.size, modified: file.lastModified, open: async () => file }, fileType(file.name, file.type))
     }
   }
   updateSummary()
@@ -505,13 +619,19 @@ if (nameEl) {
   })
 }
 
-const input = document.getElementById('upload-input') as HTMLInputElement
-document.getElementById('upload-choose')?.addEventListener('click', () => input.click())
-input.addEventListener('change', () => {
-  queueFiles(Array.from(input.files || []))
-  // So picking the same file again still fires `change`
-  input.value = ''
-})
+/** Have a button open a file picker. */
+function setupPicker (buttonId: string, inputId: string) {
+  const input = document.getElementById(inputId) as HTMLInputElement | null
+  if (!input) return
+  document.getElementById(buttonId)?.addEventListener('click', () => input.click())
+  input.addEventListener('change', () => {
+    queueFiles(Array.from(input.files || []))
+    // So picking the same file again still fires `change`
+    input.value = ''
+  })
+}
+setupPicker('upload-choose', 'upload-input')
+setupPicker('upload-choose-archive', 'upload-archive-input')
 setupDragAndDrop()
 // Closing the page drops every file not yet sent, and nothing would say so
 window.addEventListener('beforeunload', e => {
