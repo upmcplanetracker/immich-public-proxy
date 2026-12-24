@@ -15,8 +15,7 @@ Deployment, sharing and development notes. The full list of environment variable
 - **Share button on phones** for the selected items. It opens the phone's share sheet, which on an iPhone can save them
   straight to Photos. It needs HTTPS and a browser that can share files. Android browsers based on Chromium take at
   most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
-- **Archives as `.zip`, `.tar` or `.tar.gz`.** `IPP_DOWNLOAD_FORMATS` sets which are offered and the default. `none`
-  turns archives off and leaves separate files. Upstream has zip.
+- **Archives as `.zip`, `.tar` or `.tar.gz`**, or none at all. Upstream has zip. See [Download formats](#download-formats).
 - **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
   choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one. "Download all" is always the whole share.
 - **Selecting across pages.** The button selects the page first, then the whole share, then nothing. The selection is
@@ -177,6 +176,21 @@ Immich API key:
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js          # dry run
 podman exec -e IMMICH_API_KEY=<key> ipp-upload node dist/tag-uploads.js --apply
 ```
+
+## Download formats
+
+Downloads are off until you set `IPP_ALLOW_DOWNLOAD` to `1` or `2`. After that, visitors can always save selected items as
+separate files. `IPP_DOWNLOAD_FORMATS` only sets which archives they can choose as well:
+
+| `IPP_DOWNLOAD_FORMATS` | Separate files | Archives | "Download all" |
+|---|---|---|---|
+| not set | Yes | `.zip` (the default), `.tar`, `.tar.gz` | Yes |
+| `zip` | Yes | `.zip` only | Yes |
+| `tar, zip` | Yes | `.tar` (the default), `.zip` | Yes |
+| `none` | Yes | None | No, as it is always an archive |
+
+`IPP_GALLERY_SHOW_DOWNLOAD_ZIP=false` hides all of these buttons, separate files included. The download button on a single
+open photo has its own setting, `IPP_LIGHTBOX_SHOW_DOWNLOAD`.
 
 ## Restarts and outages
 

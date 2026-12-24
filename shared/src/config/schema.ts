@@ -289,8 +289,9 @@ export const OPTIONS: readonly OptionDef[] = [
   num('ipp.downloadedFilename', 2, 'Downloaded file names: 0 = original filename, 1 = Immich asset ID, 2 = anonymous share prefix + position.', { oneOf: [0, 1, 2] }),
   option('ipp.downloadFormats', 'zip, tar, tar.gz', 'zip, tar, tar.gz | none', parseArchiveFormats, {
     app: 'ipp',
-    description: 'Which archives visitors can download several files as; the first is the default, and with more than one the gallery shows a choice. none = no archives, which also hides "Download all". ' +
-      'Separate, uncompressed files are offered for a selection either way. tar.gz costs the most CPU and saves next to nothing on photos.'
+    description: 'Which archives are offered. This never affects separate files: visitors can always save selected items that way too. Not set = all three. ' +
+      'The first one listed is the default, and with more than one the gallery shows a choice. none = separate files only, and no "Download all". ' +
+      'tar.gz costs the most CPU and saves next to nothing on photos.'
   }),
   str('ipp.maxZoomQuality', 'preview', 'Highest quality the lightbox loads when zooming past fit-to-screen.', ['preview', 'fullsize']),
   bool('ipp.motionPhotos', true, 'Show motion photos (Live Photos): thumbnail indicator and a play toggle in the lightbox.'),
