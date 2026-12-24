@@ -4,39 +4,74 @@ Deployment, sharing and development notes. The full list of environment variable
 
 ## What is different in this fork
 
+*Compared on 2026-12-24 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
+2026-12-21). This fork started from upstream 4.2.0. Upstream may have changed since.*
+
+### Only in this fork
+
+**Downloading and browsing**
+
+- **Selected items as separate files**, not only as one archive.
+- **Share button on phones** for the selected items. It opens the phone's share sheet, which on an iPhone can save them
+  straight to Photos. It needs HTTPS and a browser that can share files. Android browsers based on Chromium take at
+  most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
+- **Archives as `.zip`, `.tar` or `.tar.gz`.** `IPP_DOWNLOAD_FORMATS` sets which are offered and the default. `none`
+  turns archives off and leaves separate files. Upstream has zip.
+- **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
+  choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one. "Download all" is always the whole share.
+- **Selecting across pages.** The button selects the page first, then the whole share, then nothing. The selection is
+  kept from page to page, and a line under the toolbar says when photos on other pages are in it, with "Deselect all".
+- **Videos the browser can't play say so**, with a download link where downloads are allowed. Upstream shows an empty player.
+
+**Uploading**
+
+- **Archive uploads.** The upload page takes `.zip`, `.tar`, `.tar.gz` and `.gz`, and sends the photos and videos inside.
+  The visitor's browser does the unpacking, so the server never opens an archive. Each photo counts towards
+  `IPP_UPLOAD_RATE_LIMIT` (60 a minute by default), so raise that for large archives.
+
+**Security**
+
+- `IPP_ALLOW_DOWNLOAD` also refuses direct `/original` URLs, rather than only hiding the buttons.
+- Wrong passwords count per visitor (10 by default; IPv6 per /64) and also per share across all visitors (50). Upstream
+  has the first limit, at 50.
+- Limits on unknown share links and on archive downloads running at once per visitor.
+- A strict Content-Security-Policy with no inline scripts, `Referrer-Policy: same-origin`, and framing protection on
+  every page.
+- The session cookie is `Secure` over HTTPS and encrypted with AES-256-GCM (upstream: AES-256-CBC). Shares with the
+  same password take one entry in it, so dozens can be unlocked at once.
+
+**Running it**
+
 - **Configuration is environment variables only.** There is no `config.json`. Every option has a variable, such as
   `IPP_GALLERY_SINGLE_IMAGE=true`. Invalid values log a warning and fall back to the default. Unknown `IPP_*`
   variables are reported with a "did you mean" suggestion. A leftover `CONFIG` or `IPP_CONFIG` variable stops the
   container at startup, so an old config is never silently ignored.
 - **Logging rewritten.** Levels are `LOG_LEVEL=error|warn|info|debug|trace`. Timestamps use local time (set `TZ`),
   with milliseconds and the UTC offset. Each line has a component tag (`[immich]`, `[share]`, `[zip]`, `[upload]`,
-  `[http]`). Share keys are always shortened in logs. `debug` adds a per-request access log.
-- **Security hardening:**
-  - Real visitor IPs behind a reverse proxy (`IPP_TRUST_PROXY`).
-  - Share passwords are checked with Immich before they're stored, and every guess counts against a lockout per
-    visitor (IPv6 per /64) and per share across all visitors.
-  - Limits on unknown share links and on concurrent zip downloads per visitor.
-  - Downloads are enforced on the server, not only hidden: `IPP_ALLOW_DOWNLOAD` also refuses direct `/original` URLs.
-  - The session cookie is `Secure` over HTTPS and encrypted with AES-256-GCM.
-  - A strict Content-Security-Policy, with no inline scripts.
-  - `nosniff`, `Referrer-Policy: same-origin` and framing protection.
-  - Dependencies patched.
-- **Download selected items as separate files**, not only as a zip.
-- **Share button on phones** for the selected items. It opens the phone's share sheet, which on an iPhone can save them
-  straight to Photos. It needs HTTPS and a browser that can share files. Android browsers based on Chromium take at
-  most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
-- **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
-  choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one.
-- **Download as `.zip`, `.tar` or `.tar.gz`.** `IPP_DOWNLOAD_FORMATS` sets which are offered and the default.
-- **Archive uploads.** The upload page takes `.zip`, `.tar`, `.tar.gz` and `.gz`, and sends the photos and videos inside.
-  The visitor's browser does the unpacking, so the server never opens an archive. Each photo counts towards
-  `IPP_UPLOAD_RATE_LIMIT` (60 a minute by default), so raise that for large archives.
-- **Immich 3.0 and newer.** Nothing IPP calls is among what Immich 4.0 marks for removal in 5.0. Immich calls the timeline
-  endpoints, which list an album's photos, internal, so those can still change without notice.
-- **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
-- **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
-- **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor
-  guide are gone. Configuration is documented in [CONFIGURATION.md](../CONFIGURATION.md).
+  `[http]`). Share keys are always shortened in logs. `debug` adds a per-request access log. Startup logs the Immich
+  version and API set.
+- **Trusts proxies on private addresses by default** (`IPP_TRUST_PROXY`), so limits and logs see the visitor's own
+  address. Upstream has the option, off by default.
+- **[Metrics](#metrics)** for Prometheus, off by default.
+
+### Only in upstream
+
+- `config.json`, a [documentation site](https://docs.ipp.nz), and images on Docker Hub as well as GHCR.
+- Support from the author, and issue templates and a contributor guide to go with it.
+
+### Taken from upstream since the fork
+
+- 360° photo viewer with the little-planet view (4.3.0). `IPP_LIGHTBOX_PANORAMA=false` turns it off. It loads the
+  preview; `IPP_MAX_ZOOM_QUALITY=fullsize` makes it sharper.
+- All spellings of a share key count as one for the password limit (GHSA-mjj4-p2jx-fmg2), custom links with any
+  characters, and iPhone `.mov` files playing in Chrome and Edge.
+- One cookie entry per password, from [PR #327](https://github.com/alangrainger/immich-public-proxy/pull/327) by DevAkre,
+  not merged upstream at the time of the comparison.
+
+### Immich versions
+
+Immich 3.0 and newer. Nothing IPP calls is among what Immich 4.0 marks for removal in 5.0. Immich calls the timeline
+endpoints, which list an album's photos, internal, so those can still change without notice.
 
 ## Images
 

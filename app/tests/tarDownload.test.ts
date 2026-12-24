@@ -88,6 +88,17 @@ describe('download formats', () => {
     expect(requestedFormat(['zip'])).toBe('tar.gz')
   })
 
+  it('offers no archive for none', () => {
+    loadConfig({ env: { IPP_DOWNLOAD_FORMATS: 'None' } })
+    expect(downloadFormats()).toEqual([])
+    expect(requestedFormat('zip')).toBeUndefined()
+  })
+
+  it('does not take none as part of a list', () => {
+    loadConfig({ env: { IPP_DOWNLOAD_FORMATS: 'none, zip' } })
+    expect(downloadFormats()).toEqual(['zip', 'tar', 'tar.gz'])
+  })
+
   it('keeps the default for a list with something else in it', () => {
     loadConfig({ env: { IPP_DOWNLOAD_FORMATS: 'zip, rar' } })
     expect(downloadFormats()).toEqual(['zip', 'tar', 'tar.gz'])

@@ -242,7 +242,7 @@ export function initLightbox () {
   registerMotionButton(state.lightbox)
   // No config gate: the server omits `panorama` when ipp.lightbox.panorama is off.
   registerPanorama(state.lightbox)
-  watchVideoSupport()
+  watchVideoSupport(state.lightbox)
   if (state.metadataConfig.descriptionInCaption) registerCaption(state.lightbox)
   if (state.metadataConfig.sidebarHasContent) registerSidebar(state.lightbox)
   // Lazy album items load their exif / description / filename on open; this

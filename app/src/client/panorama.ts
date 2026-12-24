@@ -56,8 +56,9 @@ const SPIN_LEVELS: Array<[string, number]> = [['Off', 0], ['Slow', 2], ['Medium'
 // The view resumes its spin after this long without input
 const IDLE_MS = 4000
 
-// Sticky across slides and reopens of the lightbox
-let spinLevel = 1
+// Sticky across slides and reopens of the lightbox. Off to begin with for a
+// visitor whose device asks for less motion.
+let spinLevel = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1
 // Set when the browser turns out to have no WebGL2, which the planet view needs
 let planetUnsupported = false
 let view: View | null = null

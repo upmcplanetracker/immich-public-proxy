@@ -2,6 +2,7 @@
 // page-size choice, and the bar below the grid. Only the grid is paged; the
 // lightbox and the selection cover the whole share.
 
+import { updateSelectionUI } from './selection.js'
 import { state } from './state.js'
 import { computeLayoutAndRender } from './virtualisation.js'
 
@@ -81,6 +82,7 @@ export function showPage (page: number) {
   state.lastContainerW = 0
   computeLayoutAndRender()
   updateBar()
+  updateSelectionUI()
 }
 
 /** Show the page holding the item at `index`, if another one is showing. */

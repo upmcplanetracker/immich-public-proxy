@@ -142,8 +142,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
 
   // Everything is ok - output the shared link data
 
-  if (req.mode === 'download' && canDownload(link)) {
-    const format = requestedFormat(req.req.query?.format)
+  // Without an archive to give, a download link shows the gallery
+  const format = req.mode === 'download' && canDownload(link) ? requestedFormat(req.req.query?.format) : undefined
+  if (format) {
     if (req.req.method === 'HEAD') {
       // Node drops the body of a HEAD, so building the archive would read the whole share from Immich for nothing
       setArchiveHeaders(res, link, format)

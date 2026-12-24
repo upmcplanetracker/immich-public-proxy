@@ -256,6 +256,11 @@ app.post('/:shareType/:key/download', shareTypeParam, decodeCookie, asyncHandler
     respondToInvalidRequest(res, 403, 'Downloads disabled for this share')
     return
   }
+  const format = requestedFormat(req.body?.format)
+  if (!format) {
+    respondToInvalidRequest(res, 403, 'IPP_DOWNLOAD_FORMATS is none')
+    return
+  }
 
   const requested = new Set(requestedIds.map(String))
   const validAssets = resolved.link.assets.filter(a => requested.has(a.id))
@@ -269,7 +274,7 @@ app.post('/:shareType/:key/download', shareTypeParam, decodeCookie, asyncHandler
     return
   }
 
-  await withDownloadSlot(req, res, () => downloadAssets(res, resolved.link, validAssets, requestedFormat(req.body?.format)))
+  await withDownloadSlot(req, res, () => downloadAssets(res, resolved.link, validAssets, format))
 }))
 
 /*

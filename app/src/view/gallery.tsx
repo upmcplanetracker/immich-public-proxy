@@ -54,6 +54,9 @@ export function Gallery (props: GalleryProps) {
   // The title block also carries the subtitle (item count + optional expiry),
   // so it renders when a title is wanted OR there's an expiry date to show.
   const showHeaderText = props.showTitle || !!props.expiryDate
+  // With archives off (`IPP_DOWNLOAD_FORMATS=none`) a selection can still be saved as separate files
+  const hasArchives = props.downloadFormats?.length !== 0
+  const showDownloadAll = props.showDownloadZip && hasArchives
 
   return (
     <html lang="en">
@@ -80,8 +83,8 @@ export function Gallery (props: GalleryProps) {
         <link type="text/css" rel="stylesheet" href={`/share/static/${ASSET_VERSION}/photoswipe-overrides.css`}/>
       </head>
       <body>
-        {(showHeaderText || props.showDownloadZip || props.uploadLink) && (
-          <header id="header" hidden={!showHeaderText && !props.showDownloadZip && !!props.uploadHealthcheck}>
+        {(showHeaderText || showDownloadAll || props.uploadLink) && (
+          <header id="header" hidden={!showHeaderText && !showDownloadAll && !!props.uploadHealthcheck}>
             {showHeaderText && (
               <div class="header-text">
                 {props.showTitle && <h1>{props.title || 'Gallery'}</h1>}
@@ -103,12 +106,12 @@ export function Gallery (props: GalleryProps) {
                   </svg>
                 </a>
               )}
-              {props.showDownloadZip && (props.downloadFormats?.length ?? 0) > 1 && (
+              {showDownloadAll && (props.downloadFormats?.length ?? 0) > 1 && (
                 <select id="archive-format" title="Download format" aria-label="Download format">
                   {props.downloadFormats?.map(format => <option key={format} value={format}>{'.' + format}</option>)}
                 </select>
               )}
-              {props.showDownloadZip && (
+              {showDownloadAll && (
                 <a id="download-all" class="header-action" href={props.path + '/download'} title="Download all" aria-label="Download all">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path fill="currentColor" d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/>
@@ -154,6 +157,10 @@ export function Gallery (props: GalleryProps) {
         </nav>
         {props.showDownloadZip && (
           <div id="select-toolbar" hidden>
+            <div id="select-note" hidden>
+              <span id="select-note-text" role="status"></span>
+              <button id="select-none" type="button">Deselect all</button>
+            </div>
             <button id="select-cancel" class="toolbar-btn" type="button" aria-label="Exit selection mode">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="currentColor" d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/>
@@ -172,11 +179,11 @@ export function Gallery (props: GalleryProps) {
                 <path fill="currentColor" d="M9,1V7H5L12,14L19,7H15V1H9M5,16V18H19V16H5M5,20V22H19V20H5Z"/>
               </svg>
             </button>
-            <button id="select-download" class="toolbar-btn" type="button" title="Download as one file" aria-label="Download selected as one file">
+            {hasArchives && <button id="select-download" class="toolbar-btn" type="button" title="Download as one file" aria-label="Download selected as one file">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="currentColor" d="M20 6H12L10 4H4C2.9 4 2 4.9 2 6V18C2 19.1 2.9 20 4 20H20C21.1 20 22 19.1 22 18V8C22 6.9 21.1 6 20 6M20 18H16V16H14V18H4V8H14V10H16V8H20V18M16 12V10H18V12H16M14 12H16V14H14V12M18 16H16V14H18V16Z"/>
               </svg>
-            </button>
+            </button>}
           </div>
         )}
         {/* Init params for web.js (read at module load). Using a JSON script
