@@ -3,7 +3,7 @@
 // zip, or downloaded directly: a single selection, or "separate files".
 
 import type { GalleryItem } from '../shared/types.js'
-import { SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
+import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
 import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
 import { state } from './state.js'
 
@@ -115,6 +115,7 @@ function saveItem (item: GalleryItem) {
 async function downloadSelectedFiles () {
   const items = state.items.filter(it => state.selected.has(it.id))
   if (items.length === 0 || state.savingFiles) return
+  if (items.length > CONFIRM_FILES && !window.confirm('Download ' + items.length + ' separate files? The other button downloads them as one file.')) return
   const run = { started: 0, total: items.length }
   state.savingFiles = run
   updateSelectionUI()

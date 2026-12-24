@@ -16,7 +16,7 @@ function setup (ids: string[], overrides: Partial<ShareHooks> = {}) {
   const shared: string[][] = []
   const onDone = vi.fn()
   const hooks: ShareHooks = {
-    limits: { maxFiles: 2, maxBytes: 10, accepts: name => !name.endsWith('.heic') },
+    limits: { maxFiles: 2, maxBytes: 10, maxFileBytes: 20, accepts: name => !name.endsWith('.heic') },
     load: async it => named(it.id),
     share: async files => { shared.push(files.map(f => f.name)) },
     canShareNow: () => false,
@@ -55,11 +55,21 @@ describe('ShareRun', () => {
     expect(shared).toEqual([['a.jpg'], ['b.jpg']])
   })
 
+  it('shares a file over the batch limit on its own', async () => {
+    const { run, shared, onDone } = setup(['a.jpg', 'video.mov', 'b.jpg'], { load: async it => named(it.id, it.id === 'video.mov' ? 15 : 1) })
+    await run.start()
+    await run.tap()
+    await run.tap()
+    await run.tap()
+    expect(shared).toEqual([['a.jpg'], ['video.mov'], ['b.jpg']])
+    expect(onDone).toHaveBeenCalledWith([])
+  })
+
   it('reports files that fail to load, are too big or are not accepted', async () => {
     const { run, shared, onDone } = setup(['bad.jpg', 'big.jpg', 'c.heic', 'd.jpg'], {
       load: async it => {
         if (it.id === 'bad.jpg') throw new Error('404')
-        return named(it.id, it.id === 'big.jpg' ? 11 : 1)
+        return named(it.id, it.id === 'big.jpg' ? 21 : 1)
       }
     })
     await run.start()
@@ -121,7 +131,7 @@ describe('loadShareFile', () => {
     vi.stubGlobal('fetch', async () => res)
     // iOS before 17.4 has no AbortSignal.any
     vi.stubGlobal('AbortSignal', {})
-    return loadShareFile(item('a'), { ...shareLimits(true), maxBytes: 10 }, new AbortController().signal)
+    return loadShareFile(item('a'), { ...shareLimits(true), maxFileBytes: 10 }, new AbortController().signal)
   }
   const disposition = { 'content-disposition': attachmentDisposition('a.jpg'), 'content-type': 'image/jpeg' }
 

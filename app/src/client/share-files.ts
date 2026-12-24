@@ -7,14 +7,16 @@ import type { GalleryItem } from '../shared/types.js'
 /** What one call to the share sheet may hold. */
 export interface ShareLimits {
   maxFiles: number
+  /** Bytes one call may hold; a larger single file goes alone, up to `maxFileBytes` */
   maxBytes: number
+  maxFileBytes: number
   /** Whether the browser shares this kind of file */
   accepts: (name: string, type: string) => boolean
 }
 
 export interface ShareHooks {
   limits: ShareLimits
-  /** Fetch one item. Rejects when it can't be loaded or is over `maxBytes`. */
+  /** Fetch one item. Rejects when it can't be loaded or is over `maxFileBytes`. */
   load: (item: GalleryItem, limits: ShareLimits, signal: AbortSignal) => Promise<File>
   /** Open the share sheet; resolves once the visitor has picked something */
   share: (files: File[]) => Promise<void>
@@ -49,14 +51,14 @@ export class ShareRun {
     this.batch = this.held ? [this.held] : []
     this.held = null
     onChange()
-    while (this.loaded < this.items.length && this.batch.length < limits.maxFiles) {
+    while (this.loaded < this.items.length && this.batch.length < limits.maxFiles && this.batchBytes < limits.maxBytes) {
       const item = this.items[this.loaded]
       const file = await load(item, limits, this.controller.signal).catch(() => null)
       if (this.cancelled) return
       this.loaded++
-      if (!file || file.size > limits.maxBytes || !limits.accepts(file.name, file.type)) {
+      if (!file || file.size > limits.maxFileBytes || !limits.accepts(file.name, file.type)) {
         this.leftOut.push(item)
-      } else if (this.batch.reduce((sum, entry) => sum + entry.file.size, file.size) > limits.maxBytes) {
+      } else if (this.batch.length > 0 && this.batchBytes + file.size > limits.maxBytes) {
         this.held = { item, file }
         break
       } else {
@@ -83,6 +85,10 @@ export class ShareRun {
     this.controller.abort()
     this.batch = []
     this.held = null
+  }
+
+  private get batchBytes (): number {
+    return this.batch.reduce((sum, entry) => sum + entry.file.size, 0)
   }
 
   private get cancelled (): boolean {
@@ -119,14 +125,16 @@ export class ShareRun {
 const CHROMIUM_NAMES = /\.(avif|bmp|gif|jfif|jpe?g|png|tiff?|webp|mp4|mpe?g|ogv|webm)$/i
 const CHROMIUM_TYPES = /^(image\/(avif|bmp|gif|jpeg|png|tiff|webp)|video\/(mp4|mpeg|ogg|webm))$/i
 
+const MB = 1024 * 1024
+
 /**
  * Chromium refuses more than 10 files or 50 MB (share_service_impl.h). Safari
- * publishes no limit; the one here keeps a phone from running out of memory.
+ * publishes no limit; the ones here keep a phone from running out of memory.
  */
 export function shareLimits (chromium: boolean): ShareLimits {
   return chromium
-    ? { maxFiles: 10, maxBytes: 50 * 1024 * 1024, accepts: (name, type) => CHROMIUM_NAMES.test(name) && CHROMIUM_TYPES.test(type) }
-    : { maxFiles: 50, maxBytes: 200 * 1024 * 1024, accepts: () => true }
+    ? { maxFiles: 10, maxBytes: 50 * MB, maxFileBytes: 50 * MB, accepts: (name, type) => CHROMIUM_NAMES.test(name) && CHROMIUM_TYPES.test(type) }
+    : { maxFiles: 50, maxBytes: 200 * MB, maxFileBytes: 500 * MB, accepts: () => true }
 }
 
 /** The name in IPP's own `attachment; filename*=UTF-8''...` header, or undefined. */
@@ -143,7 +151,7 @@ export async function loadShareFile (item: GalleryItem, limits: ShareLimits, sig
   const type = (res.headers.get('content-type') || '').split(';')[0].trim()
   const name = attachmentName(res.headers.get('content-disposition'))
   // Anything but an attachment is an error page. Files that can't be shared are not worth loading.
-  if (!res.ok || !name || !limits.accepts(name, type) || Number(res.headers.get('content-length')) > limits.maxBytes) {
+  if (!res.ok || !name || !limits.accepts(name, type) || Number(res.headers.get('content-length')) > limits.maxFileBytes) {
     await res.body?.cancel()
     throw new Error('Not a file that can be shared')
   }
