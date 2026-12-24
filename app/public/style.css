@@ -77,6 +77,19 @@
   }
 }
 
+/* The archive format, beside the download button it applies to */
+#archive-format {
+  align-self: center;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  cursor: pointer;
+  /* Below 16px, iOS zooms the page when it opens */
+  font-size: 16px;
+}
+
 /* ===== Page bar below the grid ===== */
 
 #pager {

@@ -6,7 +6,7 @@ import {
 } from '../immich'
 import { Response } from 'express-serve-static-core'
 import { ImageSize } from '../types'
-import { canDownload, expiryDate, uploadHealthcheck, uploadLink } from '../share'
+import { canDownload, downloadFormats, expiryDate, uploadHealthcheck, uploadLink } from '../share'
 import { h } from 'preact'
 import { Gallery, GalleryItem, GalleryProps } from '../view/gallery'
 import { downloadFilename, positionInShare } from './filename'
@@ -136,6 +136,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
     description: getConfigOption('ipp.gallery.showDescription', false) ? description(share) : '',
     publicBaseUrl: toString(baseUrl),
     path: '/share/' + share.key,
+    downloadFormats: downloadFormats(),
     showDownloadZip: downloadAllowed && !!getConfigOption('ipp.gallery.showDownloadZip', true),
     showTitle: !!getConfigOption('ipp.gallery.showTitle', true),
     expiryDate: expiryDate(share),

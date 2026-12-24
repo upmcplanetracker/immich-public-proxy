@@ -1,5 +1,5 @@
 import { AssetType, jsonForInlineScript, ThemeScript } from '@ipp/core'
-import { GalleryItem, LightboxConfig, MetadataConfig, GroupByDateMode } from '../shared/types'
+import { ArchiveFormat, GalleryItem, LightboxConfig, MetadataConfig, GroupByDateMode } from '../shared/types'
 import { ASSET_VERSION } from '../version'
 
 export type { GalleryItem, LightboxConfig, MetadataConfig, GroupByDateMode }
@@ -11,6 +11,8 @@ export interface GalleryProps {
   publicBaseUrl: string
   path: string
   showDownloadZip: boolean
+  // What the archive buttons can download as; the first is the default
+  downloadFormats?: ArchiveFormat[]
   showTitle: boolean
   // Formatted "available until" date shown in the subtitle, or undefined when
   // ipp.gallery.showExpiryDate is off or the share never expires.
@@ -101,6 +103,11 @@ export function Gallery (props: GalleryProps) {
                   </svg>
                 </a>
               )}
+              {props.showDownloadZip && (props.downloadFormats?.length ?? 0) > 1 && (
+                <select id="archive-format" title="Download format" aria-label="Download format">
+                  {props.downloadFormats?.map(format => <option key={format} value={format}>{'.' + format}</option>)}
+                </select>
+              )}
               {props.showDownloadZip && (
                 <a id="download-all" class="header-action" href={props.path + '/download'} title="Download all" aria-label="Download all">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -165,7 +172,7 @@ export function Gallery (props: GalleryProps) {
                 <path fill="currentColor" d="M9,1V7H5L12,14L19,7H15V1H9M5,16V18H19V16H5M5,20V22H19V20H5Z"/>
               </svg>
             </button>
-            <button id="select-download" class="toolbar-btn" type="button" title="Download as zip" aria-label="Download selected as zip">
+            <button id="select-download" class="toolbar-btn" type="button" title="Download as one file" aria-label="Download selected as one file">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="currentColor" d="M20 6H12L10 4H4C2.9 4 2 4.9 2 6V18C2 19.1 2.9 20 4 20H20C21.1 20 22 19.1 22 18V8C22 6.9 21.1 6 20 6M20 18H16V16H14V18H4V8H14V10H16V8H20V18M16 12V10H18V12H16M14 12H16V14H14V12M18 16H16V14H18V16Z"/>
               </svg>

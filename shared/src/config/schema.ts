@@ -151,6 +151,15 @@ function parseUploadUrl (raw: string): ParseResult {
   return { ok: false, error: 'expected a path such as /upload, an http(s) URL, or empty' }
 }
 
+/** What several files can be downloaded as, and the other names people use for them. */
+const ARCHIVE_FORMATS: Record<string, string> = { zip: 'zip', tar: 'tar', 'tar.gz': 'tar.gz', tgz: 'tar.gz', gz: 'tar.gz' }
+
+function parseArchiveFormats (raw: string): ParseResult {
+  const formats = raw.toLowerCase().split(',').map(part => part.trim()).filter(Boolean).map(name => ARCHIVE_FORMATS[name])
+  if (!formats.length || formats.includes(undefined as never)) return { ok: false, error: 'expected a list of zip, tar and tar.gz' }
+  return { ok: true, value: [...new Set(formats)].join(', ') }
+}
+
 /** `groupByDate` keeps upstream's mixed type: false | true (= month) | 'month' | 'day'. */
 function parseGroupByDate (raw: string): ParseResult {
   const value = raw.toLowerCase()
@@ -276,6 +285,9 @@ export const OPTIONS: readonly OptionDef[] = [
   num('ipp.allowDownload', 0, 'Allow downloads (buttons, zips and direct /original URLs): 0 = never, 1 = follow each share\'s Immich "Allow download" setting, 2 = always. With 2, a share whose Immich setting is off gives previews, as Immich refuses the originals.', { oneOf: [0, 1, 2] }),
   str('ipp.maxDownloadQuality', 'original', 'Highest quality served for downloads (download button and zip).', ['preview', 'fullsize', 'original']),
   num('ipp.downloadedFilename', 2, 'Downloaded file names: 0 = original filename, 1 = Immich asset ID, 2 = anonymous share prefix + position.', { oneOf: [0, 1, 2] }),
+  option('ipp.downloadFormats', 'zip, tar, tar.gz', 'zip, tar, tar.gz', parseArchiveFormats, {
+    app: 'ipp', description: 'What visitors can download several files as, the first being the default. With more than one, the gallery shows a choice. tar.gz costs the most CPU and saves next to nothing on photos.'
+  }),
   str('ipp.maxZoomQuality', 'preview', 'Highest quality the lightbox loads when zooming past fit-to-screen.', ['preview', 'fullsize']),
   bool('ipp.motionPhotos', true, 'Show motion photos (Live Photos): thumbnail indicator and a play toggle in the lightbox.'),
   bool('ipp.showHomePage', true, 'Show the IPP shield page at / and /share.'),

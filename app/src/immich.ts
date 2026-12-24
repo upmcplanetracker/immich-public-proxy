@@ -31,10 +31,10 @@ import {
   TtlLruCache
 } from '@ipp/core'
 import { ImageSize, IncomingShareRequest, TimelineBucket, TimelineBucketAssets } from './types'
-import { canDownload, servableAssets } from './share'
+import { canDownload, requestedFormat, servableAssets } from './share'
 import { displayOrder } from './gallery/order'
 import { assetBuffer } from './stream/asset'
-import { downloadAll, setZipHeaders } from './stream/download'
+import { downloadAll, setArchiveHeaders } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
 
 import { gallery } from './gallery/builder'
@@ -145,14 +145,15 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
   // Everything is ok - output the shared link data
 
   if (req.mode === 'download' && canDownload(link)) {
+    const format = requestedFormat(req.req.query?.format)
     if (req.req.method === 'HEAD') {
-      // Node drops the body of a HEAD, so building the zip would read the whole share from Immich for nothing
-      setZipHeaders(res, link)
+      // Node drops the body of a HEAD, so building the archive would read the whole share from Immich for nothing
+      setArchiveHeaders(res, link, format)
       res.end()
       return
     }
-    // Download all assets as a zip file
-    await withDownloadSlot(req.req, res, () => downloadAll(res, link))
+    // Download all assets as one file
+    await withDownloadSlot(req.req, res, () => downloadAll(res, link, format))
   } else if (link.assets.length === 1) {
     // This is an individual item (not a gallery)
     logShareView(req.req, 'Viewed', req.key, req.keyType, link)

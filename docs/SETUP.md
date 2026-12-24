@@ -27,6 +27,7 @@ Deployment, sharing and development notes. The full list of environment variable
   most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
 - **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
   choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one.
+- **Download as `.zip`, `.tar` or `.tar.gz`.** `IPP_DOWNLOAD_FORMATS` sets which are offered and the default.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor
@@ -240,7 +241,7 @@ Runtime dependencies (nothing else ships in the images):
 | `express` 5 | HTTP server and routing |
 | `cookie-session` | Signed session cookie holding encrypted share passwords (1 hour) |
 | `preact` 11, `preact-render-to-string` | Server-rendered HTML pages |
-| `archiver` 8 | Streaming "download all" zip files |
+| `archiver` 8 | Streaming "download all" zip and tar files |
 | `dayjs` | Dates and log timestamps |
 | `dotenv` | Optional `.env` file in the working directory |
 | `tslib` | TypeScript helpers |
