@@ -14,6 +14,9 @@
 
 export type GroupByDateMode = 'month' | 'day'
 
+/** What a download of several files can be packed as. */
+export type ArchiveFormat = 'zip' | 'tar' | 'tar.gz'
+
 export interface GalleryExif {
   dateTimeOriginal?: string // ISO date string; client formats with Intl.DateTimeFormat
   timeZone?: string

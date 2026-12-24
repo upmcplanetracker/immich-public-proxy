@@ -1,5 +1,6 @@
 import { Asset, AssetVisibility, getConfigOption, KeyType, log as rootLog, SharedLink, TtlLruCache } from '@ipp/core'
 import { DownloadAll } from './types'
+import type { ArchiveFormat } from './shared/types'
 import dayjs from 'dayjs'
 
 const log = rootLog.child('share')
@@ -23,6 +24,21 @@ export function canDownload (share: SharedLink): boolean {
 }
 
 let warnedInvalidDownloadPolicy = false
+
+const ARCHIVE_FORMATS: ArchiveFormat[] = ['zip', 'tar', 'tar.gz']
+
+/** The formats visitors may choose from, from `ipp.downloadFormats`; the first is the default. */
+export function downloadFormats (): ArchiveFormat[] {
+  const configured = String(getConfigOption('ipp.downloadFormats', 'zip')).split(',').map(name => name.trim())
+  const formats = configured.filter((name): name is ArchiveFormat => (ARCHIVE_FORMATS as string[]).includes(name))
+  return formats.length ? formats : ['zip']
+}
+
+/** The format a request asked for, or the default when that is missing or not on offer. */
+export function requestedFormat (raw: unknown): ArchiveFormat {
+  const formats = downloadFormats()
+  return formats.find(format => format === raw) ?? formats[0]
+}
 
 /** Where the upload service lives when `ipp.uploadUrl` is not set: a path on IPP's own hostname */
 const DEFAULT_UPLOAD_URL = '/upload'

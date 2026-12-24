@@ -4,6 +4,7 @@
 
 import type { GalleryItem } from '../shared/types.js'
 import { CONFIRM_FILES, SAVE_INTERVAL_MS, saveFiles } from './save-files.js'
+import { archiveFormat, setupArchiveFormat } from './archive-format.js'
 import { canShareFiles, loadShareFile, shareLimits, ShareRun } from './share-files.js'
 import { state } from './state.js'
 import { stillUnlocked } from './unlock.js'
@@ -186,7 +187,7 @@ function selectOnly (items: GalleryItem[]) {
 /**
  * Send the current selection to the download endpoint. A single selection
  * downloads the asset directly (no one-entry zip); two or more selections
- * POST to /share/:key/download and the server streams a zip back.
+ * POST to /share/:key/download and the server streams an archive back.
  */
 async function downloadSelected () {
   if (state.selected.size === 0 || !await stillUnlocked()) return
@@ -200,7 +201,7 @@ async function downloadSelected () {
       return
     }
   }
-  // Form POST so the browser handles streaming the zip directly to disk.
+  // Form POST so the browser handles streaming the archive directly to disk.
   const form = document.createElement('form')
   form.method = 'POST'
   form.action = window.location.pathname.replace(/\/+$/, '') + '/download'
@@ -209,6 +210,11 @@ async function downloadSelected () {
   input.name = 'assets'
   input.value = JSON.stringify(Array.from(state.selected))
   form.appendChild(input)
+  const format = document.createElement('input')
+  format.type = 'hidden'
+  format.name = 'format'
+  format.value = archiveFormat()
+  form.appendChild(format)
   document.body.appendChild(form)
   form.submit()
   form.remove()
@@ -222,6 +228,7 @@ async function downloadSelected () {
  */
 export function setupToolbar () {
   state.toolbarEl = document.getElementById('select-toolbar')
+  setupArchiveFormat()
   // No toolbar means downloads aren't allowed for this share; nothing to wire
   if (!state.toolbarEl) return
   state.countEl = document.getElementById('select-count')

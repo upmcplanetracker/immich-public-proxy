@@ -1,7 +1,12 @@
-import { Asset, ImmichUnavailableError, isImmichTrouble, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
+import { abortOnClose, Asset, ImmichUnavailableError, isImmichTrouble, log as rootLog, maskKey, readableFromWeb, respondToInvalidRequest, sanitize, SharedLink, title } from '@ipp/core'
 import { assetFetchUrl, authHeadersForAsset, forgetShareOf } from '../immich'
 import { Response } from 'express-serve-static-core'
 import { Archiver, ZipArchive } from 'archiver'
+import { pipeline } from 'stream/promises'
+import { Readable } from 'stream'
+import { createGzip } from 'zlib'
+import type { ArchiveFormat } from '../shared/types'
+import { TAR_END, tarHeader, tarPadding } from './tar'
 import { FILE_REQUEST_HEADERS, isFileResponse } from './immichFile'
 import { resolveDownloadEndpoint, ImageEndpoint } from '../gallery/sizing'
 import { AssetPosition, attachmentDisposition, enrichFromHeaders, getFilename, servedMimeFrom, sharePositions, uniqueEntryName } from '../gallery/filename'
@@ -14,10 +19,16 @@ const MAX_ATTEMPTS = 3
 const HEADER_TIMEOUT_MS = 20_000
 
 /**
- * Download all assets in a share as a zip file.
+ * Download all assets in a share as one file.
  */
-export async function downloadAll (res: Response, share: SharedLink) {
-  await downloadAssets(res, share, share.assets)
+export async function downloadAll (res: Response, share: SharedLink, format: ArchiveFormat = 'zip') {
+  await downloadAssets(res, share, share.assets, format)
+}
+
+/** Stream the given assets back as one file, packed as `format`. */
+export async function downloadAssets (res: Response, share: SharedLink, assets: Asset[], format: ArchiveFormat = 'zip') {
+  if (format === 'zip') await downloadZip(res, share, assets)
+  else await downloadTar(res, share, assets, format)
 }
 
 type FetchedAsset = { response: globalThis.Response, asset: Asset, endpoint: ImageEndpoint, servedMime?: string, url: string, position?: AssetPosition }
@@ -59,7 +70,7 @@ type FetchOutcome = FetchedAsset | { failure: Failure } | null
  * Zip entries use STORE (no compression), since photos and videos are
  * already compressed.
  */
-export async function downloadAssets (res: Response, share: SharedLink, assets: Asset[]) {
+async function downloadZip (res: Response, share: SharedLink, assets: Asset[]) {
   const archive = new ZipArchive({ store: true })
   // Without a listener, an archiver 'error' emission would crash the process.
   archive.on('error', e => log.error(`Archiver error for share ${maskKey(share.key)}`, e))
@@ -93,15 +104,12 @@ export async function downloadAssets (res: Response, share: SharedLink, assets: 
     const fetched = await fetchOne(share, asset, positions.get(asset.id), controller.signal)
     if (fetched === null) break // aborted while waiting on Immich
     if ('failure' in fetched) {
-      const { status } = fetched.failure
-      const missing = status !== undefined && !isImmichTrouble(status)
-      if (missing) forgetShareOf(asset)
       if (!piped) {
         archive.abort()
-        if (!missing) throw new ImmichUnavailableError(describeFailure(share, fetched.failure), fetched.failure.error)
-        respondToInvalidRequest(res, 404, describeFailure(share, fetched.failure))
+        refuseDownload(res, share, fetched.failure)
         return
       }
+      if (isMissing(fetched.failure)) forgetShareOf(asset)
       abortDownload(archive, res, share, fetched.failure)
       return
     }
@@ -141,17 +149,134 @@ export async function downloadAssets (res: Response, share: SharedLink, assets: 
   log.debug(`Zip download for share ${maskKey(share.key)} finished in ${((Date.now() - started) / 1000).toFixed(1)}s`)
 }
 
-/** The headers of a share's zip download. */
-export function setZipHeaders (res: Response, share: SharedLink) {
-  res.setHeader('Content-Type', 'application/zip')
-  res.setHeader('Content-Disposition', attachmentDisposition((sanitize(title(share)) || 'photos') + '.zip'))
+/** Whether Immich answered that it has no such file, rather than not answering properly. */
+function isMissing ({ status }: Failure): boolean {
+  return status !== undefined && !isImmichTrouble(status)
+}
+
+/** Answer a download that failed before anything was sent: 404 for a missing file, else 503 through `errorHandler`. */
+function refuseDownload (res: Response, share: SharedLink, failure: Failure) {
+  if (!isMissing(failure)) throw new ImmichUnavailableError(describeFailure(share, failure), failure.error)
+  forgetShareOf(failure.asset)
+  respondToInvalidRequest(res, 404, describeFailure(share, failure))
+}
+
+/** Carries a file's failure out of the tar generator. */
+class TarFailure extends Error {
+  constructor (readonly failure: Failure) {
+    super('A file for the tar failed')
+  }
+}
+
+/**
+ * The bytes of a tar of `assets`, one file from Immich at a time as they are
+ * asked for. Throws `TarFailure`; ends early only once `signal` has fired.
+ *
+ * An entry starts with its size, so Immich has to give a length and then keep
+ * to it: one byte off would shift every file after it.
+ */
+async function * tarBytes (share: SharedLink, assets: Asset[], signal: AbortSignal): AsyncGenerator<Uint8Array, void, undefined> {
+  const positions = sharePositions(share)
+  const entryNames = new Set<string>()
+  for (const asset of assets) {
+    const fetched = await fetchOne(share, asset, positions.get(asset.id), signal)
+    if (fetched === null) return
+    if ('failure' in fetched) throw new TarFailure(fetched.failure)
+    const { response, url } = fetched
+    const fail = (reason: unknown) => new TarFailure({ asset, url, error: reason })
+    const length = response.headers.get('content-encoding') ? null : response.headers.get('content-length')
+    if (!length || !/^\d+$/.test(length) || !response.body) {
+      await response.body?.cancel()
+      throw fail(new Error('Immich gave no length, which a tar needs'))
+    }
+    const size = Number(length)
+    const name = uniqueEntryName(getFilename(fetched.asset, fetched.endpoint.servedSize, fetched.servedMime, fetched.position), entryNames)
+    yield tarHeader({ name, size, mtime: tarDate(asset) })
+    let sent = 0
+    try {
+      for await (const chunk of readableFromWeb(response.body)) {
+        sent += chunk.length
+        if (sent > size) break
+        yield chunk
+      }
+    } catch (e) {
+      if (signal.aborted) return // the visitor left
+      throw fail(e)
+    }
+    if (sent !== size) throw fail(new Error('Immich sent a different number of bytes than it said'))
+    yield tarPadding(size)
+  }
+  yield TAR_END
+}
+
+/**
+ * Stream the given assets back as a tar, gzipped or not. Fails the same ways
+ * as `downloadZip`. gzip gains next to nothing on photos, so it runs at its
+ * cheapest level.
+ */
+async function downloadTar (res: Response, share: SharedLink, assets: Asset[], format: 'tar' | 'tar.gz') {
+  const what = `${format === 'tar' ? 'Tar' : 'Tar.gz'} download for share ${maskKey(share.key)}`
+  const started = Date.now()
+  log.info(`${what}: ${assets.length} asset${assets.length === 1 ? '' : 's'}`)
+  const signal = abortOnClose(res)
+  const bytes = tarBytes(share, assets, signal)
+  try {
+    // The first header says that Immich has the first file, before anything is sent
+    const first = await bytes.next()
+    if (signal.aborted) {
+      log.info(what + ' cancelled by client')
+      return
+    }
+    setArchiveHeaders(res, share, format)
+    const source = Readable.from((async function * () {
+      if (!first.done) yield first.value
+      yield * bytes
+    })(), { objectMode: false })
+    if (format === 'tar') await pipeline(source, res)
+    else await pipeline(source, createGzip({ level: 1 }), res)
+    log.debug(`${what} finished in ${((Date.now() - started) / 1000).toFixed(1)}s`)
+  } catch (e) {
+    // A failure closes the response too, which fires the signal; only a visitor leaving comes without a `TarFailure`
+    if (signal.aborted && !(e instanceof TarFailure)) {
+      log.info(what + ' cancelled by client')
+      return
+    }
+    const failure = e instanceof TarFailure ? e.failure : undefined
+    if (failure && !res.headersSent && !res.destroyed) {
+      refuseDownload(res, share, failure)
+      return
+    }
+    // `pipeline` has destroyed the response, so the visitor sees a broken download
+    if (failure && isMissing(failure)) forgetShareOf(failure.asset)
+    log.warn(failure ? describeFailure(share, failure) : what + ' failed', failure ? undefined : e)
+  } finally {
+    await bytes.return(undefined)
+  }
+}
+
+/** When the photo was taken, for its tar entry: a point in time, unlike a zip's wall clock. */
+function tarDate (asset: Asset): Date | undefined {
+  const date = new Date(asset.fileCreatedAt || asset.localDateTime || NaN)
+  return date.getTime() >= 0 ? date : undefined
+}
+
+const ARCHIVE_MIME: Record<ArchiveFormat, string> = {
+  zip: 'application/zip',
+  tar: 'application/x-tar',
+  'tar.gz': 'application/gzip'
+}
+
+/** The headers of a share's download as one file. */
+export function setArchiveHeaders (res: Response, share: SharedLink, format: ArchiveFormat) {
+  res.setHeader('Content-Type', ARCHIVE_MIME[format])
+  res.setHeader('Content-Disposition', attachmentDisposition((sanitize(title(share)) || 'photos') + '.' + format))
   // Hint to intermediate proxies (Nginx, etc.) not to buffer this response.
   res.setHeader('X-Accel-Buffering', 'no')
   res.setHeader('Cache-Control', 'no-store')
 }
 
 function startZipResponse (res: Response, share: SharedLink, archive: Archiver) {
-  setZipHeaders(res, share)
+  setArchiveHeaders(res, share, 'zip')
   archive.pipe(res)
 }
 
@@ -203,11 +328,11 @@ function describeFailure (share: SharedLink, failure: Failure): string {
   const detail = failure.status !== undefined
     ? `HTTP ${failure.status}`
     : (failure.error instanceof Error ? failure.error.message : String(failure.error))
-  return `Zip download for share ${maskKey(share.key)}: failed to fetch asset ${failure.asset.id} from ${failure.url.split('?')[0]} (${detail})`
+  return `Download of share ${maskKey(share.key)} aborted: failed to fetch asset ${failure.asset.id} from ${failure.url.split('?')[0]} (${detail})`
 }
 
 function abortDownload (archive: Archiver, res: Response, share: SharedLink, failure: Failure) {
-  log.warn('Aborting ' + describeFailure(share, failure))
+  log.warn(describeFailure(share, failure))
   teardownArchive(archive, res)
 }
 

@@ -47,7 +47,7 @@ import { assetBuffer } from './stream/asset'
 import { downloadAssets } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
 import { ImageSize, IncomingShareRequest } from './types'
-import { canDownload, findMotionPhotoStill, uploadHealthcheck } from './share'
+import { canDownload, findMotionPhotoStill, requestedFormat, uploadHealthcheck } from './share'
 import { respondToInvalidRequest as ippInvalidRequestHandler } from './invalidRequestHandler'
 import { APP_VERSION, ASSET_VERSION } from './version'
 import { h } from 'preact'
@@ -227,8 +227,9 @@ app.get('/:shareType/:key{/:mode}', shareTypeParam, downloadModeParam, decodeCoo
 app.post('/share/unlock', express.json({ limit: '10kb' }), asyncHandler(unlockHandler))
 
 /*
-  [ROUTE] Selective download - POST a list of asset IDs, get a zip of just those.
-  The list arrives as a single "assets" form field containing a JSON array.
+  [ROUTE] Selective download - POST a list of asset IDs, get an archive of just those.
+  The list arrives as a single "assets" form field containing a JSON array, with
+  an optional "format" field beside it.
   Validates each ID against share.assets so the request can't pull anything
   outside the share.
 */
@@ -261,14 +262,14 @@ app.post('/:shareType/:key/download', shareTypeParam, decodeCookie, asyncHandler
   if (validAssets.length < requested.size) {
     // A page left open while the owner took photos out of the share
     log.child('zip').warn((requested.size - validAssets.length) + ' of ' + requested.size + ' selected files are no longer in share ' +
-      maskKey(req.params.key) + '; the zip goes out without them')
+      maskKey(req.params.key) + '; the download goes out without them')
   }
   if (validAssets.length === 0) {
     respondToInvalidRequest(res, 400, 'No valid assets in selection')
     return
   }
 
-  await withDownloadSlot(req, res, () => downloadAssets(res, resolved.link, validAssets))
+  await withDownloadSlot(req, res, () => downloadAssets(res, resolved.link, validAssets, requestedFormat(req.body?.format)))
 }))
 
 /*
