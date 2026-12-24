@@ -295,8 +295,11 @@ app.get('/share/:type/:key/:id{/:size}', paramIn('type', ['photo', 'video']), de
   const resolved = await resolveSharedAsset(req, KeyType.key, req.params.type === 'video')
   if (!resolved.ok) {
     // Password-protected: redirect to the share page so the visitor gets the
-    // unlock prompt, rather than returning an error.
-    if (resolved.passwordRequired) {
+    // unlock prompt, rather than returning an error. Not for a download from a
+    // gallery left open until its session ran out: the browser would follow
+    // the redirect and save the password page under the photo's name.
+    const galleryDownload = req.params.size === ImageSize.original && req.get('sec-fetch-site') === 'same-origin'
+    if (resolved.passwordRequired && !galleryDownload) {
       res.redirect('/share/' + req.params.key)
       return
     }
