@@ -7,7 +7,7 @@ import { h } from 'preact'
 import { Gallery, GalleryItem, GalleryProps } from '../view/gallery'
 import { downloadFilename, positionInShare } from './filename'
 import { groupByDateMode } from './order'
-import { requiresOriginal } from './sizing'
+import { downloadBytes, requiresOriginal } from './sizing'
 import { displayDimensions, isPanorama, metadataGroupActive, pickExif } from './exif'
 
 /**
@@ -42,6 +42,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
   const descriptionInSidebar = shareMetadataAllowed && !!getConfigOption('ipp.showMetadata.description.sidebar', false)
   const sidebarHasContent = shareMetadataAllowed && (descriptionInSidebar || metadataGroupActive('exif') || metadataGroupActive('location'))
 
+  const downloadAllowed = canDownload(share)
   const items: GalleryItem[] = share.assets.map((asset, index): GalleryItem => {
     let videoData: string | undefined
     if (asset.type === AssetType.video) {
@@ -85,6 +86,8 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
       fullUrl,
       thumbnailUrl,
       downloadUrl,
+      // Not metadata: whoever may download the file learns its size anyway
+      downloadBytes: downloadAllowed ? downloadBytes(asset, share.allowDownload !== false) : undefined,
       videoData,
       motionUrl,
       panorama: isPanorama(asset) || undefined,
@@ -107,7 +110,6 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
   // bake everything in, so no metaBase is needed there.
   const metaBase = items.some(item => item.needsDetail) ? '/share/meta/' + share.key : undefined
 
-  const downloadAllowed = canDownload(share)
   // Prefer the album's owner-chosen cover for og:image; fall back to first
   // item if the cover asset has been filtered out (e.g. trashed).
   const coverId = share.album?.albumThumbnailAssetId

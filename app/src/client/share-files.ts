@@ -15,17 +15,23 @@ export interface ShareLimits {
   accepts: (name: string, type: string) => boolean
 }
 
+/** A file over `maxFileBytes`. */
+export class TooLargeError extends Error {}
+
 export interface ShareHooks {
   limits: ShareLimits
-  /** Fetch one item. Rejects when it can't be loaded or is over `maxFileBytes`. */
-  load: (item: GalleryItem, limits: ShareLimits, signal: AbortSignal) => Promise<File>
+  /**
+   * Fetch one item. Rejects when it can't be loaded, with a TooLargeError when
+   * it is over `maxFileBytes`. `onProgress` gets how much has arrived, 0 to 1.
+   */
+  load: (item: GalleryItem, limits: ShareLimits, signal: AbortSignal, onProgress: (part: number) => void) => Promise<File>
   /** Open the share sheet; resolves once the visitor has picked something */
   share: (files: File[]) => Promise<void>
   /** Whether the visitor's last tap still counts, so the sheet may open without another */
   canShareNow: () => boolean
   onChange: () => void
-  /** Called at the end with the items that weren't shared */
-  onDone: (leftOut: GalleryItem[]) => void
+  /** Called at the end with the items that weren't shared, and how many of those were too large */
+  onDone: (leftOut: GalleryItem[], tooLarge: number) => void
 }
 
 /**
@@ -37,10 +43,13 @@ export class ShareRun {
   phase: 'loading' | 'ready' | 'sharing' = 'loading'
   /** Items loaded or passed over so far */
   loaded = 0
+  /** How much of the file now loading has arrived, in percent; 0 when that isn't known */
+  percent = 0
   private batch: Array<{ item: GalleryItem, file: File }> = []
   // Loaded, but didn't fit in the batch before
   private held: { item: GalleryItem, file: File } | null = null
   private leftOut: GalleryItem[] = []
+  private tooLarge = 0
   private readonly controller = new AbortController()
 
   constructor (readonly items: GalleryItem[], private readonly hooks: ShareHooks) {}
@@ -54,10 +63,14 @@ export class ShareRun {
     onChange()
     while (this.loaded < this.items.length && this.batch.length < limits.maxFiles && this.batchBytes < limits.maxBytes) {
       const item = this.items[this.loaded]
-      const file = await load(item, limits, this.controller.signal).catch(() => null)
+      const file = await load(item, limits, this.controller.signal, part => this.progress(part)).catch((e: unknown) => {
+        if (e instanceof TooLargeError) this.tooLarge++
+        return null
+      })
       if (this.cancelled) return
       this.loaded++
-      if (!file || file.size > limits.maxFileBytes || !limits.accepts(file.name, file.type)) {
+      this.percent = 0
+      if (!file || !limits.accepts(file.name, file.type)) {
         this.leftOut.push(item)
       } else if (this.batch.length > 0 && this.batchBytes + file.size > limits.maxBytes) {
         this.held = { item, file }
@@ -68,7 +81,7 @@ export class ShareRun {
       onChange()
     }
     if (this.batch.length === 0) {
-      onDone(this.leftOut)
+      onDone(this.leftOut, this.tooLarge)
       return
     }
     this.phase = 'ready'
@@ -86,6 +99,13 @@ export class ShareRun {
     this.controller.abort()
     this.batch = []
     this.held = null
+  }
+
+  private progress (part: number): void {
+    const percent = Math.min(100, Math.floor(part * 100))
+    if (this.cancelled || percent === this.percent) return
+    this.percent = percent
+    this.hooks.onChange()
   }
 
   private get batchBytes (): number {
@@ -114,7 +134,7 @@ export class ShareRun {
     }
     if (this.cancelled) return
     if (this.held || this.loaded < this.items.length) await this.start()
-    else this.hooks.onDone(this.leftOut)
+    else this.hooks.onDone(this.leftOut, this.tooLarge)
   }
 }
 
@@ -138,6 +158,11 @@ export function shareLimits (chromium: boolean): ShareLimits {
     : { maxFiles: 50, maxBytes: 200 * MB, maxFileBytes: 500 * MB, accepts: () => true }
 }
 
+/** Why a file over the limit isn't shared. The limit is this page's or the browser's, not the phone's. */
+export function tooLargeText ({ maxFileBytes }: ShareLimits): string {
+  return 'Too large to share (limit ' + maxFileBytes / MB + ' MB)'
+}
+
 /** The name in IPP's own `attachment; filename*=UTF-8''...` header, or undefined. */
 export function attachmentName (header: string | null): string | undefined {
   const encoded = header?.match(/^attachment;.*filename\*=UTF-8''([^;]+)/i)?.[1]
@@ -146,18 +171,55 @@ export function attachmentName (header: string | null): string | undefined {
 }
 
 /** Fetch an item's download as a File, named as the server names it. */
-export async function loadShareFile (item: GalleryItem, limits: ShareLimits, signal: AbortSignal): Promise<File> {
+export async function loadShareFile (item: GalleryItem, limits: ShareLimits, signal: AbortSignal, onProgress: (part: number) => void): Promise<File> {
   if (!item.downloadUrl) throw new Error('No download for this item')
   const res = await fetch(item.downloadUrl, { signal })
   const type = (res.headers.get('content-type') || '').split(';')[0].trim()
   const name = attachmentName(res.headers.get('content-disposition'))
+  const total = Number(res.headers.get('content-length'))
   // Anything but an attachment is an error page. Files that can't be shared are not worth loading.
-  if (!res.ok || !name || !limits.accepts(name, type) || Number(res.headers.get('content-length')) > limits.maxFileBytes) {
+  const problem = !res.ok || !name || !limits.accepts(name, type)
+    ? new Error('Not a file that can be shared')
+    : total > limits.maxFileBytes ? new TooLargeError() : null
+  if (problem || !name) {
     await res.body?.cancel()
-    throw new Error('Not a file that can be shared')
+    throw problem
   }
-  const blob = await res.blob()
-  return new File([blob], name, { type })
+  const parts = await readBody(res, limits.maxFileBytes, bytes => { if (total) onProgress(bytes / total) })
+  return new File(parts, name, { type })
+}
+
+/**
+ * Read a response to the end, reporting the bytes so far. What has arrived is
+ * put into blobs as it comes, which the browser can keep outside the page's
+ * own memory: a phone closes a page that holds a large video twice.
+ */
+async function readBody (res: Response, maxBytes: number, onBytes: (bytes: number) => void): Promise<Blob[]> {
+  if (!res.body) return [await res.blob()]
+  const reader = res.body.getReader()
+  const blobs: Blob[] = []
+  let chunks: Array<Uint8Array<ArrayBuffer>> = []
+  let pending = 0
+  let bytes = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (value) {
+      chunks.push(value)
+      pending += value.length
+      bytes += value.length
+    }
+    if (bytes > maxBytes) {
+      await reader.cancel()
+      throw new TooLargeError()
+    }
+    if (done || pending > 8 * MB) {
+      blobs.push(new Blob(chunks))
+      chunks = []
+      pending = 0
+    }
+    if (done) return blobs
+    onBytes(bytes)
+  }
 }
 
 /** The hooks that are the same wherever a share starts: this browser's limits, and its share sheet. */

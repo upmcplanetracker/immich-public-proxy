@@ -7,6 +7,7 @@ export function Home () {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
         <title></title>
         <link rel="icon" href="/share/static/favicon.ico" type="image/x-icon"/>
+        <link rel="apple-touch-icon" href="/share/static/apple-touch-icon.png"/>
         <style dangerouslySetInnerHTML={{
           __html: `
             html, body {

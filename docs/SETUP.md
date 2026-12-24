@@ -5,7 +5,7 @@ Deployment, sharing and development notes. The full list of environment variable
 ## What is different in this fork
 
 *Compared on 2026-12-24 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.7**; the two number their versions separately. This fork started from
+2026-12-21). The fork's version is **v1.1.8**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -20,6 +20,12 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
 - **Share button on phones**, for the selected items and for a single open photo or video. It opens the phone's share
   sheet, which on an iPhone can save them straight to Photos. It needs HTTPS and a browser that can share files.
   Android browsers based on Chromium take at most 10 files or 50 MB at a time, and no HEIC, RAW, MOV or M4V.
+  Elsewhere the limit is 500 MB for one file, set here because the file has to fit in the phone's memory. A file over
+  the limit has its share button dimmed, and a tap says why; the download button still works. Large files show how much
+  has loaded.
+- **Select button on touch screens.** Holding a photo still selects it too.
+- **Fits an iPhone's screen.** In landscape the photo uses the whole screen, with the buttons clear of the notch and
+  the home indicator. Saved to the Home Screen, a gallery has a proper icon.
 - **Archives as `.zip`, `.tar` or `.tar.gz`**, or none at all. Upstream has zip. See [Download formats](#download-formats).
 - **Gallery pages:** 25, 50, 100, 200 or all photos at a time, with first, previous, next and last page. The visitor's
   choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one. "Download all" is always the whole share.

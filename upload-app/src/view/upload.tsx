@@ -36,6 +36,7 @@ export function UploadPage ({ config, basePath, galleryLink, notice }: UploadPag
         <meta name="robots" content="noindex"/>
         <title>{'Add photos to ' + config.title}</title>
         <link rel="icon" href={basePath + '/share/static/favicon.ico'} type="image/x-icon"/>
+        <link rel="apple-touch-icon" href={basePath + '/share/static/apple-touch-icon.png'}/>
         <link type="text/css" rel="stylesheet" href={staticPath + '/theme.css'}/>
         <link type="text/css" rel="stylesheet" href={staticPath + '/style.css'}/>
       </head>

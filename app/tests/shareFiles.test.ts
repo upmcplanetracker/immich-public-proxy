@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachmentDisposition } from '../src/gallery/filename'
-import { attachmentName, loadShareFile, ShareHooks, shareLimits, ShareRun } from '../src/client/share-files'
+import { attachmentName, loadShareFile, ShareHooks, shareLimits, ShareRun, TooLargeError, tooLargeText } from '../src/client/share-files'
 import type { GalleryItem } from '../src/shared/types'
 
 /*
@@ -38,7 +38,7 @@ describe('ShareRun', () => {
     expect(onDone).not.toHaveBeenCalled()
     await run.tap()
     expect(shared).toEqual([['a.jpg', 'b.jpg'], ['c.jpg']])
-    expect(onDone).toHaveBeenCalledWith([])
+    expect(onDone).toHaveBeenCalledWith([], 0)
   })
 
   it('opens the sheet by itself while the first tap still counts', async () => {
@@ -62,20 +62,35 @@ describe('ShareRun', () => {
     await run.tap()
     await run.tap()
     expect(shared).toEqual([['a.jpg'], ['video.mov'], ['b.jpg']])
-    expect(onDone).toHaveBeenCalledWith([])
+    expect(onDone).toHaveBeenCalledWith([], 0)
   })
 
   it('reports files that fail to load, are too big or are not accepted', async () => {
     const { run, shared, onDone } = setup(['bad.jpg', 'big.jpg', 'c.heic', 'd.jpg'], {
       load: async it => {
         if (it.id === 'bad.jpg') throw new Error('404')
-        return named(it.id, it.id === 'big.jpg' ? 21 : 1)
+        if (it.id === 'big.jpg') throw new TooLargeError()
+        return named(it.id)
       }
     })
     await run.start()
     await run.tap()
     expect(shared).toEqual([['d.jpg']])
     expect(onDone.mock.calls[0][0].map((it: GalleryItem) => it.id)).toEqual(['bad.jpg', 'big.jpg', 'c.heic'])
+    expect(onDone.mock.calls[0][1]).toBe(1)
+  })
+
+  it('tells how much of the file has arrived, once per percent', async () => {
+    const seen: number[] = []
+    const { run } = setup(['a.jpg'], {
+      load: async (it, _limits, _signal, onProgress) => {
+        for (const part of [0.1, 0.101, 0.5, 1.2]) onProgress(part)
+        return named(it.id)
+      },
+      onChange: () => { if (run.phase === 'loading') seen.push(run.percent) }
+    })
+    await run.start()
+    expect(seen).toEqual([0, 10, 50, 100, 0])
   })
 
   it('keeps the batch when the sheet is dismissed', async () => {
@@ -85,7 +100,7 @@ describe('ShareRun', () => {
     await run.tap()
     expect(run.phase).toBe('ready')
     await run.tap()
-    expect(onDone).toHaveBeenCalledWith([])
+    expect(onDone).toHaveBeenCalledWith([], 0)
   })
 
   it('leaves out files the browser refuses after a tap', async () => {
@@ -127,11 +142,11 @@ describe('share helpers', () => {
 
 describe('loadShareFile', () => {
   afterEach(() => { vi.unstubAllGlobals() })
-  const load = (res: Response) => {
+  const load = (res: Response, onProgress: (part: number) => void = () => {}) => {
     vi.stubGlobal('fetch', async () => res)
     // iOS before 17.4 has no AbortSignal.any
     vi.stubGlobal('AbortSignal', {})
-    return loadShareFile(item('a'), { ...shareLimits(true), maxFileBytes: 10 }, new AbortController().signal)
+    return loadShareFile(item('a'), { ...shareLimits(true), maxFileBytes: 10 }, new AbortController().signal, onProgress)
   }
   const disposition = { 'content-disposition': attachmentDisposition('a.jpg'), 'content-type': 'image/jpeg' }
 
@@ -146,6 +161,24 @@ describe('loadShareFile', () => {
 
   it('refuses a file over the size limit without reading it', async () => {
     const res = new Response('photo', { headers: { ...disposition, 'content-length': '11' } })
-    await expect(load(res)).rejects.toThrow()
+    await expect(load(res)).rejects.toThrow(TooLargeError)
+    expect(tooLargeText(shareLimits(false))).toBe('Too large to share (limit 500 MB)')
+  })
+
+  it('stops at the size limit when the server gave no length', async () => {
+    await expect(load(new Response('elevenbytes', { headers: disposition }))).rejects.toThrow(TooLargeError)
+  })
+
+  it('reports progress and keeps the pieces in order', async () => {
+    const parts: number[] = []
+    const body = new ReadableStream({
+      start (controller) {
+        for (const piece of ['ph', 'oto']) controller.enqueue(new TextEncoder().encode(piece))
+        controller.close()
+      }
+    })
+    const file = await load(new Response(body, { headers: { ...disposition, 'content-length': '5' } }), part => parts.push(part))
+    expect(parts).toEqual([0.4, 1])
+    expect(await file.text()).toBe('photo')
   })
 })

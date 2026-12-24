@@ -54,6 +54,14 @@ describe('buildAssetMetadata', () => {
     expect(meta.exif?.city).toBeUndefined()
   })
 
+  it('sends the download size only where downloads are allowed', () => {
+    const photo = asset()
+    photo.exifInfo = { ...photo.exifInfo, fileSizeInByte: 1234 }
+    expect(buildAssetMetadata(photo, share()).downloadBytes).toBeUndefined()
+    setConfig({ ipp: { allowDownload: 2 } })
+    expect(buildAssetMetadata(photo, share()).downloadBytes).toBe(1234)
+  })
+
   it('reports the asset-level dimensions', () => {
     setConfig({ ipp: { showMetadata: { exif: { dimensions: true } } } })
     const photo = asset()

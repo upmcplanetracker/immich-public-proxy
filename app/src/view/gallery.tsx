@@ -62,7 +62,7 @@ export function Gallery (props: GalleryProps) {
     <html lang="en">
       <head>
         <ThemeScript src={`/share/static/${ASSET_VERSION}/theme.js`}/>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
         <title>{props.title}</title>
         <meta property="og:title" content={props.title}/>
         <meta name="twitter:title" content={props.title}/>
@@ -77,14 +77,15 @@ export function Gallery (props: GalleryProps) {
           <meta name="twitter:card" content="summary_large_image"/>
         </>}
         <link rel="icon" href="/share/static/favicon.ico" type="image/x-icon"/>
+        <link rel="apple-touch-icon" href="/share/static/apple-touch-icon.png"/>
         <link type="text/css" rel="stylesheet" href={`/share/static/${ASSET_VERSION}/theme.css`}/>
         <link type="text/css" rel="stylesheet" href={`/share/static/${ASSET_VERSION}/style.css`}/>
         <link type="text/css" rel="stylesheet" href={`/share/static/${ASSET_VERSION}/photoswipe/photoswipe.css`}/>
         <link type="text/css" rel="stylesheet" href={`/share/static/${ASSET_VERSION}/photoswipe-overrides.css`}/>
       </head>
       <body>
-        {(showHeaderText || showDownloadAll || props.uploadLink) && (
-          <header id="header" hidden={!showHeaderText && !showDownloadAll && !!props.uploadHealthcheck}>
+        {(showHeaderText || props.showDownloadZip || props.uploadLink) && (
+          <header id="header" hidden={!showHeaderText && !showDownloadAll && (!props.uploadLink || !!props.uploadHealthcheck)}>
             {showHeaderText && (
               <div class="header-text">
                 {props.showTitle && <h1>{props.title || 'Gallery'}</h1>}
@@ -98,6 +99,8 @@ export function Gallery (props: GalleryProps) {
               </div>
             )}
             <div class="header-actions">
+              {/* The client shows this on touch screens */}
+              {props.showDownloadZip && <button id="select-start" class="toolbar-btn-text" type="button" hidden>Select</button>}
               {props.uploadLink && (
                 <a id="upload-link" class="header-action" href={props.uploadLink} title="Add photos" aria-label="Add photos"
                   hidden={!!props.uploadHealthcheck} data-healthcheck={props.uploadHealthcheck}>

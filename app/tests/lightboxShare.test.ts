@@ -63,6 +63,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   state.items = []
+  state.slideRefreshers = []
 })
 
 describe('lightbox share button', () => {
@@ -121,6 +122,32 @@ describe('lightbox share button', () => {
     button.tap()
     await settle()
     expect(button.classes.size).toBe(0)
+    expect(alert).not.toHaveBeenCalled()
+  })
+
+  it('blocks a file known to be over the limit, and says why on a tap', async () => {
+    state.items[0].downloadBytes = 600 * 1024 * 1024
+    const { button, goTo } = open()
+    expect(button.classes).toContain('ipp-share--blocked')
+    expect(button.hint.textContent).toBe('')
+    button.tap()
+    await settle()
+    expect(button.hint.textContent).toBe('Too large to share (limit 500 MB). Use the download button.')
+    expect(fetch).not.toHaveBeenCalled()
+    goTo(1)
+    expect(button.classes.size).toBe(0)
+    expect(button.hint.textContent).toBe('')
+  })
+
+  it('blocks a file that turns out to be over the limit', async () => {
+    vi.stubGlobal('fetch', async () => new Response('x', {
+      headers: { 'content-type': 'video/quicktime', 'content-disposition': attachmentDisposition('a.mov'), 'content-length': String(600 * 1024 * 1024) }
+    }))
+    const { button } = open()
+    button.tap()
+    await settle()
+    expect(button.classes).toContain('ipp-share--blocked')
+    expect(button.hint.textContent).toContain('Too large')
     expect(alert).not.toHaveBeenCalled()
   })
 

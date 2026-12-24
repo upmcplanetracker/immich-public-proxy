@@ -60,10 +60,13 @@ describe('selection toolbar', () => {
   it('offers only separate files when archives are off', () => {
     const html = page(true, [])
     expect(html).toContain('id="select-download-files"')
-    for (const id of ['select-download', 'download-all', 'archive-format', 'header']) expect(html).not.toContain(`id="${id}"`)
+    for (const id of ['select-download', 'download-all', 'archive-format']) expect(html).not.toContain(`id="${id}"`)
+    // There for the Select button, which the client shows on touch screens
+    expect(html).toMatch(/<header id="header" hidden/)
   })
 
   it('offers neither when downloads are off', () => {
     expect(page(false)).not.toContain('select-download')
+    expect(page(false)).not.toContain('select-start')
   })
 })
