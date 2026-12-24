@@ -13,6 +13,7 @@ import { setLogLevel } from '../src/utils/log'
   is a wrong password.
 */
 const immich = async (key: string, keyType: KeyType = KeyType.key, password?: string): Promise<SharedLinkResult> => {
+  if (key.startsWith('own-') && password === 'pw-' + key) return { valid: true, link: { key, keyType } as never }
   if (key === 'down') throw new Error('ECONNREFUSED')
   if (key === 'gone') return { valid: false }
   if (password === 'hunter2') return { valid: true, link: { key, keyType } as never }
@@ -25,7 +26,7 @@ vi.mock('../src/immich/share', async (importOriginal) => ({
   fetchSharedLink: (...args: Parameters<typeof fetchSharedLink>) => fetchSharedLink(...args)
 }))
 
-const { copyUnlock, decodeCookie, MAX_UNLOCKS, sessionMiddleware, unlockHandler } = await import('../src/session')
+const { copyUnlock, decodeCookie, sessionMiddleware, unlockHandler } = await import('../src/session')
 
 /** A test app with the unlock route and a page that echoes the stored password for a key. */
 async function startApp (): Promise<{ server: Server, base: string }> {
@@ -230,17 +231,36 @@ describe('password limits', () => {
 })
 
 describe('session cookie', () => {
-  it('keeps at most MAX_UNLOCKS unlocks, newest first, and stays under 4 KB', async () => {
+  /** Every cookie the visitor holds is one a browser would keep. */
+  const fits = (v: ReturnType<typeof visitor>) => {
+    for (const [name, value] of Object.entries(v.cookies)) expect((name + '=' + value).length).toBeLessThan(4096)
+  }
+
+  it('holds many shares that have the same password', async () => {
     const v = visitor(app.base)
-    // The longest Immich key format, 67 characters
     const key = (i: number) => String(i).padStart(3, '0') + 'X'.repeat(64)
-    for (let i = 0; i < MAX_UNLOCKS + 5; i++) {
-      expect((await v.unlock(key(i), 'hunter2')).status).toBe(200)
-    }
-    const header = Object.entries(v.cookies).map(([k, val]) => k + '=' + val)
-    for (const cookie of header) expect(cookie.length).toBeLessThan(4096)
-    expect(await v.stored(key(MAX_UNLOCKS + 4))).toBe('hunter2')
-    expect(await v.stored(key(0))).toBe('')
+    for (let i = 0; i < 60; i++) expect((await v.unlock(key(i), 'hunter2')).status).toBe(200)
+    fits(v)
+    for (const i of [0, 30, 59]) expect(await v.stored(key(i))).toBe('hunter2')
+  })
+
+  it('drops the oldest shares when their passwords do not all fit', async () => {
+    const v = visitor(app.base)
+    for (let i = 0; i < 40; i++) expect((await v.unlock('own-' + i, 'pw-own-' + i)).status).toBe(200)
+    fits(v)
+    expect(await v.stored('own-39')).toBe('pw-own-39')
+    expect(await v.stored('own-30')).toBe('pw-own-30')
+    expect(await v.stored('own-0')).toBe('')
+  })
+
+  it('keeps each share with its own password as others are dropped', async () => {
+    const v = visitor(app.base)
+    await v.unlock('mixed-a', 'hunter2')
+    for (let i = 0; i < 6; i++) await v.unlock('own-' + i, 'pw-own-' + i)
+    await v.unlock('mixed-b', 'hunter2')
+    expect(await v.stored('mixed-a')).toBe('hunter2')
+    expect(await v.stored('mixed-b')).toBe('hunter2')
+    for (let i = 0; i < 6; i++) expect(await v.stored('own-' + i)).toBe('pw-own-' + i)
   })
 
   it('is Secure over HTTPS from a trusted proxy, and not over plain HTTP', async () => {

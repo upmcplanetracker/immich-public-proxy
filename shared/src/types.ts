@@ -20,6 +20,8 @@ export enum KeyType {
 
 export interface ExifInfo {
   description?: string;
+  // Immich's panorama detection, e.g. 'EQUIRECTANGULAR' for a 360 photo
+  projectionType?: string | null;
   // Additional EXIF fields surfaced by Immich for the metadata sidebar
   // (gated server-side by ipp.showMetadata.exif.* and .location.* config).
   dateTimeOriginal?: string | null;

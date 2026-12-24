@@ -37,6 +37,7 @@ import { downloadAll, setArchiveHeaders } from './stream/download'
 import { withDownloadSlot } from './stream/downloadSlots'
 
 import { gallery } from './gallery/builder'
+import { isPanorama } from './gallery/exif'
 import { Response } from 'express-serve-static-core'
 import { h } from 'preact'
 
@@ -156,8 +157,9 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
     logShareView(req.req, 'Viewed', req.key, req.keyType, link)
     const asset = link.assets[0]
     // Photos default to a direct image unless `singleImage` opts into a gallery;
-    // videos default to a gallery unless `singleVideo` is explicitly disabled.
-    const directImage = asset.type === AssetType.image && !getConfigOption('ipp.gallery.singleImage')
+    // a 360 photo always gets one, as the bare image shows flat. Videos
+    // default to a gallery unless `singleVideo` is explicitly disabled.
+    const directImage = asset.type === AssetType.image && !isPanorama(asset) && !getConfigOption('ipp.gallery.singleImage')
     const directVideo = asset.type === AssetType.video && !getConfigOption('ipp.gallery.singleVideo', true)
     if ((directImage || directVideo) && !req.password) {
       // Output the asset directly rather than a gallery page, unless it's a
@@ -297,7 +299,7 @@ export function localDateTimeFromOffset (fileCreatedAt?: string, offsetHours?: n
 /** Columns the gallery cannot do without: no `thumbhash` hides every photo, no `isImage` makes each one a video. */
 const REQUIRED_COLUMNS: Array<keyof TimelineBucketAssets> = ['id', 'isImage', 'thumbhash']
 const OPTIONAL_COLUMNS: Array<keyof TimelineBucketAssets> =
-  ['ratio', 'isTrashed', 'fileCreatedAt', 'localOffsetHours', 'livePhotoVideoId', 'visibility']
+  ['ratio', 'isTrashed', 'fileCreatedAt', 'localOffsetHours', 'livePhotoVideoId', 'visibility', 'projectionType']
 
 /**
  * Whether a `/timeline/bucket` body has the columns IPP reads, all of one
@@ -319,6 +321,7 @@ function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
   for (let i = 0; i < count; i++) {
     const { width, height } = ratioToDimensions(bucket.ratio?.[i])
     const fileCreatedAt = bucket.fileCreatedAt?.[i]
+    const projectionType = bucket.projectionType?.[i]
     assets.push({
       id: bucket.id[i],
       key: '',
@@ -333,6 +336,8 @@ function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
       thumbhash: bucket.thumbhash?.[i] || undefined,
       livePhotoVideoId: bucket.livePhotoVideoId?.[i] || undefined,
       visibility: bucket.visibility?.[i],
+      // Only the projection, so the lightbox can offer the 360 viewer
+      exifInfo: projectionType ? { projectionType } : undefined,
       width,
       height,
       needsDetail: true

@@ -365,6 +365,7 @@ export const OPTIONS: readonly OptionDef[] = [
   bool('ipp.lightbox.mobileArrows', false, 'Show prev/next arrows on mobile (under 640px wide).'),
   bool('ipp.lightbox.showDownload', true, 'Show a download button in the lightbox toolbar (needs downloads allowed).'),
   bool('ipp.lightbox.autoPlayVideos', false, 'Autoplay videos when their slide opens (falls back to muted if blocked).'),
+  bool('ipp.lightbox.panorama', true, 'Show 360° photos (equirectangular panoramas) in a viewer you can turn, instead of flat.'),
   json('ipp.lightbox.options', {}, 'Extra PhotoSwipe options, e.g. {"wheelToZoom": true}.'),
 
   // --- Upload service ---

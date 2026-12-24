@@ -17,7 +17,9 @@ import {
   registerFullscreenButton,
   registerMotionButton
 } from './lightbox-ui.js'
+import { registerPanorama } from './panorama.js'
 import { registerSidebar } from './sidebar.js'
+import { watchVideoSupport } from './video-support.js'
 import { registerLazyDetail } from './metadata.js'
 import { showPageOf } from './pages.js'
 
@@ -62,8 +64,9 @@ function buildDataSource () {
     if (item.type === 'VIDEO') {
       return {
         html:
-          '<div class="pswp__video-wrap">' +
-          '<video controls playsinline poster="' + escapeAttr(item.thumbnailUrl) + '">' +
+          '<div class="pswp__video-wrap" data-index="' + idx + '">' +
+          // The neighbours of the open slide are built too, and need no more than their length yet
+          '<video controls playsinline preload="metadata" poster="' + escapeAttr(item.thumbnailUrl) + '">' +
           '<source src="' + escapeAttr(videoSrc(item)) + '">' +
           '</video>' +
           '</div>'
@@ -237,6 +240,9 @@ export function initLightbox () {
   registerFullscreenButton(state.lightbox)
   // No config gate: the server omits `motionUrl` when motion photos are off.
   registerMotionButton(state.lightbox)
+  // No config gate: the server omits `panorama` when ipp.lightbox.panorama is off.
+  registerPanorama(state.lightbox)
+  watchVideoSupport()
   if (state.metadataConfig.descriptionInCaption) registerCaption(state.lightbox)
   if (state.metadataConfig.sidebarHasContent) registerSidebar(state.lightbox)
   // Lazy album items load their exif / description / filename on open; this

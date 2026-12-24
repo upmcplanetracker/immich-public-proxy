@@ -103,6 +103,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_LIGHTBOX_MOBILE_ARROWS` | `false` | true \| false | IPP | Show prev/next arrows on mobile (under 640px wide). |
 | `IPP_LIGHTBOX_SHOW_DOWNLOAD` | `true` | true \| false | IPP | Show a download button in the lightbox toolbar (needs downloads allowed). |
 | `IPP_LIGHTBOX_AUTO_PLAY_VIDEOS` | `false` | true \| false | IPP | Autoplay videos when their slide opens (falls back to muted if blocked). |
+| `IPP_LIGHTBOX_PANORAMA` | `true` | true \| false | IPP | Show 360° photos (equirectangular panoramas) in a viewer you can turn, instead of flat. |
 | `IPP_LIGHTBOX_OPTIONS` | `{}` | JSON object | IPP | Extra PhotoSwipe options, e.g. {"wheelToZoom": true}. |
 
 ## Upload service
