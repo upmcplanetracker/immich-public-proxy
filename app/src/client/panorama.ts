@@ -3,8 +3,8 @@
 // the previous / next arrows (and the arrow keys) are the way to another photo.
 // Two toolbar buttons show on these slides: spin speed and the little-planet
 // view (planet.ts).
-// Photo Sphere Viewer is vendored with three.js as one bundle (see
-// app/scripts/vendor-panorama.mjs) and loaded when the first panorama slide
+// The build bundles Photo Sphere Viewer with three.js into one file (see
+// app/scripts/build-panorama.mjs), which is loaded when the first panorama slide
 // opens, so galleries without a panorama never fetch it.
 
 import { state } from './state.js'

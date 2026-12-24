@@ -1,6 +1,7 @@
 node_modules/
 dist/
 app/public/js/
+app/public/photo-sphere-viewer/
 .idea
 .env
 .directory

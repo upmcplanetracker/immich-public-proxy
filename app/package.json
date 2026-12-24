@@ -2,17 +2,17 @@
   "name": "immich-public-proxy",
   "version": "1.1.1",
   "scripts": {
-    "predev": "tsc -b ../shared",
+    "predev": "tsc -b ../shared && npm run build:panorama",
     "dev": "concurrently -n core,server,client -c magenta,blue,green \"tsc -b -w --preserveWatchOutput ../shared\" \"tsx watch src/index.ts\" \"tsc -w -p tsconfig.client.json\"",
     "dev:app": "concurrently -n server,client -c blue,green \"tsx watch src/index.ts\" \"tsc -w -p tsconfig.client.json\"",
-    "build": "tsc -b && tsc -p tsconfig.client.json",
+    "build": "tsc -b && tsc -p tsconfig.client.json && npm run build:panorama",
     "build:server": "tsc -b",
     "build:client": "tsc -p tsconfig.client.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:container": "podman build --build-arg PACKAGE_VERSION=$(npm pkg get version | xargs) --format docker -t immich-proxy-test .. && podman run -it -p=3000:3000 --env-file .env --restart=always immich-proxy-test",
     "start": "node dist/index.js",
-    "vendor:panorama": "node scripts/vendor-panorama.mjs"
+    "build:panorama": "node scripts/build-panorama.mjs"
   },
   "author": "upmcplanetracker",
   "contributors": [

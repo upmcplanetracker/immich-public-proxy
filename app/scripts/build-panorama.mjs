@@ -1,17 +1,15 @@
 /*
-  Builds the vendored 360 viewer in `public/photo-sphere-viewer/`: Photo Sphere
-  Viewer and the parts of three.js that it uses, as one minified ES module,
-  plus its stylesheet and the two licences.
+  Builds the 360 viewer into `public/photo-sphere-viewer/`: Photo Sphere Viewer
+  and the parts of three.js that it uses, as one minified ES module, plus its
+  stylesheet and the two licences. Part of `npm run build`.
 
-  The client has no bundler. This script is the one
-  exception, because Photo Sphere Viewer imports three.js by its package name,
-  which a browser cannot resolve. The output is committed, so a normal build
-  never runs this. Run it with `npm run vendor:panorama --workspace=app` after
-  a change to the version of either package, and commit the result.
+  The client has no bundler. This is the one exception, because Photo Sphere
+  Viewer imports three.js by its package name, which a browser cannot resolve.
+  The output isn't committed, so it always matches package-lock.json.
 */
 
 import { build, version as esbuildVersion } from 'esbuild'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = join(appDir, 'public', 'photo-sphere-viewer')
 const require = createRequire(join(appDir, 'package.json'))
+mkdirSync(outDir, { recursive: true })
 
 /**
  * The folder and the manifest of an installed package. Neither package
@@ -38,7 +37,7 @@ const PSV = '@photo-sphere-viewer/core'
 const psv = installed(PSV)
 const three = installed('three')
 const header = `/* Photo Sphere Viewer ${psv.version} with three.js ${three.version}, ` +
-  `bundled by esbuild ${esbuildVersion}. Built by app/scripts/vendor-panorama.mjs, do not edit. */`
+  `bundled by esbuild ${esbuildVersion}. Built by app/scripts/build-panorama.mjs, do not edit. */`
 
 const shared = {
   bundle: true,
