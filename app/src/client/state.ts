@@ -90,6 +90,10 @@ export const state = {
   selectAllBtn: null as HTMLButtonElement | null,
   cancelBtn: null as HTMLButtonElement | null,
   downloadBtn: null as HTMLButtonElement | null,
+  downloadFilesBtn: null as HTMLButtonElement | null,
+  // Progress of a running "separate files" download. Null when none runs, and
+  // replaced by each new run, so a run can tell that it was cancelled.
+  savingFiles: null as { started: number, total: number } | null,
   // Info sidebar open/closed. Persisted to localStorage so the choice
   // survives navigation between slides and gallery reloads.
   sidebarOpen: false,

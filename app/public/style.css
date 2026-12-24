@@ -243,6 +243,11 @@
   outline: none;
 }
 
+.toolbar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .toolbar-btn svg {
   width: 22px;
   height: 22px;

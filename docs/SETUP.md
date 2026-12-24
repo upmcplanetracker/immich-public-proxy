@@ -21,6 +21,7 @@ Deployment, sharing and development notes. The full list of environment variable
   - A strict Content-Security-Policy, with no inline scripts.
   - `nosniff`, `Referrer-Policy: same-origin` and framing protection.
   - Dependencies patched.
+- **Download selected items as separate files**, not only as a zip.
 - **Graceful shutdown.** In-flight downloads and uploads get a few seconds to finish when the container stops.
 - **Images:** linux/amd64 and linux/arm64, published to GHCR. No Docker Hub.
 - **Lean repo:** upstream's VitePress docs site, Docker Hub pipeline, issue templates and contributor
