@@ -103,6 +103,8 @@ export const state = {
   sidebarOpen: false,
   // Base URL (`/share/meta/<key>`) for the on-demand per-asset metadata route.
   metaBase: '',
+  // The share was unlocked with a password, which wears off (see unlock.ts)
+  passwordProtected: false,
   // Re-render callbacks registered by lightbox UI elements (sidebar, caption,
   // download button). Each re-renders for the current slide. Invoked after a
   // lazy item's detail arrives so the just-opened slide reflects it.

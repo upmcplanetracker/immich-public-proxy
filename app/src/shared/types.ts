@@ -110,4 +110,6 @@ export interface InitParams {
   metadataConfig?: MetadataConfig
   groupByDate?: GroupByDateMode | false
   metaBase?: string
+  /** The visitor unlocked this share with a password, which wears off */
+  passwordProtected?: boolean
 }

@@ -151,6 +151,7 @@ export async function gallery (res: Response, share: SharedLink, openItem?: numb
     },
     groupByDate,
     metaBase,
+    passwordProtected: !!share.password || undefined,
     uploadLink: uploadLink(share),
     uploadHealthcheck: uploadHealthcheck()
   }
