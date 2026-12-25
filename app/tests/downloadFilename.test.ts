@@ -73,6 +73,11 @@ describe('getFilename WebP previews', () => {
     expect(getFilename(imageAsset('holiday.heic'), ImageSize.preview, 'image/WebP')).toBe('holiday.webp')
   })
 
+  it('names a JPEG XL preview and original .jxl', () => {
+    expect(getFilename(imageAsset('holiday.heic'), ImageSize.preview, 'image/jxl')).toBe('holiday.jxl')
+    expect(getFilename({ ...imageAsset(''), originalMimeType: 'image/jxl' }, ImageSize.original)).toMatch(/\.jxl$/)
+  })
+
   it('keeps a JPEG extension when the preview is JPEG', () => {
     expect(getFilename(imageAsset('holiday.heic'), ImageSize.preview, 'image/jpeg')).toBe('holiday.jpg')
   })

@@ -71,6 +71,12 @@ body {
   display: none;
 }
 
+/* Why the photos are blank, from image-support.ts */
+#format-note {
+  margin: 0 0 1rem;
+  text-align: center;
+}
+
 /* ===== Group headers (visible when ipp.groupGalleryByDate is enabled) ===== */
 
 .group-header {

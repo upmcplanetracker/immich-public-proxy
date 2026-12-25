@@ -20,6 +20,7 @@ import {
 } from './lightbox-ui.js'
 import { registerPanorama } from './panorama.js'
 import { registerSidebar } from './sidebar.js'
+import { watchImageSupport } from './image-support.js'
 import { watchVideoSupport } from './video-support.js'
 import { registerLazyDetail } from './metadata.js'
 import { showPageOf } from './pages.js'
@@ -257,6 +258,7 @@ export function initLightbox () {
   // No config gate: the server omits `panorama` when ipp.lightbox.panorama is off.
   registerPanorama(state.lightbox)
   watchVideoSupport(state.lightbox)
+  watchImageSupport(state.lightbox)
   if (state.metadataConfig.descriptionInCaption) registerCaption(state.lightbox)
   if (state.metadataConfig.sidebarHasContent) registerSidebar(state.lightbox)
   // Lazy album items load their exif / description / filename on open; this

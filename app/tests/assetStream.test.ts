@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { Asset, AssetType, ImmichUnavailableError, KeyType, loadConfig, SharedLink } from '@ipp/core'
+import { Asset, AssetType, ImmichUnavailableError, KeyType, loadConfig, setLogLevel, SharedLink } from '@ipp/core'
 import { Writable } from 'stream'
 import type { Request, Response } from 'express-serve-static-core'
 import { assetBuffer } from '../src/stream/asset'
@@ -222,6 +222,21 @@ describe('assetBuffer streaming', () => {
     await assetBuffer(makeRequest(), asResponse(res), asset, ImageSize.original, shareOf(asset))
     expect(res.headers['content-disposition']).toContain('a1.webp')
     expect(res.headers['content-type']).toBe('image/webp')
+  })
+
+  it('passes JPEG XL on as it is, and tells the owner once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    setLogLevel('warn')
+    vi.stubGlobal('fetch', vi.fn(async () => new globalThis.Response(new Uint8Array(17), {
+      status: 200, headers: { 'content-type': 'image/jxl', 'content-length': '17' }
+    })))
+    for (const size of [ImageSize.thumbnail, ImageSize.preview]) {
+      const res = new FakeRes()
+      await assetBuffer(makeRequest(), asResponse(res), asset, size, shareOf(asset))
+      expect(res.headers['content-type']).toBe('image/jxl')
+      expect(res.received).toBe(17)
+    }
+    expect(warn.mock.calls.filter(call => String(call[0]).includes('JPEG XL'))).toHaveLength(1)
   })
 
   describe('original tier on an album asset', () => {
