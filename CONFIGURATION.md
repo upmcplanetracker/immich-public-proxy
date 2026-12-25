@@ -41,7 +41,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_RESPONSE_HEADERS` | `{"Cache-Control":"public, max-age=86400"}` | JSON object | Both | Headers sent with photos, videos and static files. |
 | `IPP_PASSWORD_MAX_ATTEMPTS_PER_SHARE` | `50` | whole number &gt;= 0 | Both | Wrong passwords allowed per share from all visitors together before unlocking that share is refused for everyone. 0 = no limit. |
 | `IPP_MAX_CONCURRENT_DOWNLOADS` | `2` | whole number &gt;= 0 | IPP | Zip downloads one visitor (IP, IPv6 /64) may run at once; more get HTTP 429. 0 = no limit. |
-| `IPP_INVALID_SHARE_LIMIT` | `30` | whole number &gt;= 0 | Both | Unknown share links one visitor (IP, IPv6 /64) may try per minute before IPP stops asking Immich and answers HTTP 429. 0 = no limit. |
+| `IPP_INVALID_SHARE_LIMIT` | `30` | whole number &gt;= 0 | Both | Unknown share links one visitor (IP, IPv6 /64) may try per minute before IPP stops asking Immich and answers HTTP 429. Links still being looked up count too. 0 = no limit. |
 | `IPP_COOKIE_SECURE` | `auto` | auto \| false | Both | Mark the session cookie Secure: auto = whenever the request arrived over HTTPS (X-Forwarded-Proto from a trusted proxy counts), false = never. |
 
 ## Security & runtime
@@ -112,7 +112,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 |---|---|---|---|---|
 | `IPP_UPLOAD_MAX_FILE_SIZE` | `500` | number &gt;= 1 | Upload | Largest single file accepted, in MB. |
 | `IPP_UPLOAD_CHUNK_SIZE` | `0` | number &gt;= 0 | Upload | Send larger files in chunks of this many MB (for proxies with request limits). 0 = off. |
-| `IPP_UPLOAD_RATE_LIMIT` | `60` | number &gt;= 0 | Upload | Files per minute per visitor address per share. 0 = no limit. |
+| `IPP_UPLOAD_RATE_LIMIT` | `60` | number &gt;= 0 | Upload | Files per minute one visitor (IP, IPv6 /64) may send to one share. 0 = no limit. |
 | `IPP_UPLOAD_BYTE_BUDGET` | `10240` | number &gt;= 0 | Upload | MB accepted per share per hour, all visitors together. 0 = no limit. |
 | `IPP_UPLOAD_FILENAME_PREFIX` | `ipp_upload_` | text | Upload | Prefix added to every stored filename. |
 | `IPP_UPLOAD_NOTICE` | `Uploaded photos may not appear in the gallery immediately.` | text | Upload | Text shown below the upload area. Empty hides it. |

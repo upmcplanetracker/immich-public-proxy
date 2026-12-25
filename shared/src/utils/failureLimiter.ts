@@ -36,6 +36,11 @@ export class FailureLimiter {
     return Math.max(1, Math.ceil((entry.resetAt - this.now()) / 1000))
   }
 
+  /** Failures counted against `key` in the current window. */
+  failures (key: string): number {
+    return this.current(key)?.count ?? 0
+  }
+
   /** Record a failure for `key`. Returns true when this one reached the limit. */
   fail (key: string): boolean {
     const limit = this.limit()

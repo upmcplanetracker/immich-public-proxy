@@ -20,13 +20,12 @@ import {
   isId,
   isKey,
   KeyType,
+  limitedShareLookup,
   listen,
   log,
   maskKey,
   maskPath,
-  recordShareMiss,
   refuseShareLookup,
-  shareLookupWait,
   accessLog,
   paramIn,
   renderPage,
@@ -118,16 +117,15 @@ async function resolveShare (req: RouteRequest, keyType: KeyType): Promise<Share
   if (!isKey(req.params.key, keyType)) {
     return { ok: false, status: 404, reason: 'Invalid key for ' + maskPath(req.path) }
   }
-  const wait = shareLookupWait(req)
-  if (wait > 0) {
-    return { ok: false, status: 429, reason: 'Too many unknown share links', retryAfter: wait }
-  }
   // The password is provided from the encrypted session cookie (if set) by
   // decodeCookie. Validating the share here prevents direct URL access from
   // bypassing password protection.
-  const share = await getShareByKey(req.params.key, req.password, keyType)
-  if (!share?.valid) {
-    recordShareMiss(req)
+  const lookup = await limitedShareLookup(req, req.params.key, keyType, () => getShareByKey(req.params.key, req.password, keyType))
+  if (lookup.retryAfter !== undefined) {
+    return { ok: false, status: 429, reason: 'Too many unknown share links', retryAfter: lookup.retryAfter }
+  }
+  const share = lookup.share
+  if (!share.valid) {
     return { ok: false, status: 404, reason: 'Invalid share link' }
   }
   // Before the link check: a password-required answer carries no link.

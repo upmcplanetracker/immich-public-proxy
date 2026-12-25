@@ -17,12 +17,11 @@ import {
   invalidPasswordResponse,
   isKey,
   KeyType,
+  limitedShareLookup,
   listen,
   logShareView,
   maskPath,
-  recordShareMiss,
   refuseShareLookup,
-  shareLookupWait,
   Password,
   renderPage,
   respondToInvalidRequest,
@@ -128,13 +127,10 @@ async function resolveShare (req: RouteRequest): Promise<ShareResolution> {
   const keyType = getKeyTypeFromShare(req.params.shareType)
   if (slugLinksDisabled(keyType)) return { ok: false, reason: 'Slug links are disabled (IPP_ALLOW_SLUG_LINKS=false)' }
   if (!isKey(req.params.key, keyType)) return { ok: false, reason: 'Invalid key for ' + maskPath(req.path) }
-  const wait = shareLookupWait(req)
-  if (wait > 0) return { ok: false, reason: 'Too many unknown share links', retryAfter: wait }
-  const share = await getShare(req.params.key, keyType, req.password)
-  if (!share.valid) {
-    recordShareMiss(req)
-    return { ok: false, reason: 'Invalid share link' }
-  }
+  const lookup = await limitedShareLookup(req, req.params.key, keyType, () => getShare(req.params.key, keyType, req.password))
+  if (lookup.retryAfter !== undefined) return { ok: false, reason: 'Too many unknown share links', retryAfter: lookup.retryAfter }
+  const share = lookup.share
+  if (!share.valid) return { ok: false, reason: 'Invalid share link' }
   if (share.passwordRequired || !share.link) return { ok: false, reason: 'Password required', passwordRequired: true }
   return { ok: true, link: share.link, keyType }
 }
