@@ -43,6 +43,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # APP_VERSION: what the app reports and uses to cache-bust static files,
       # so it must change on every build: the tag on a release (v1.2.3 -> 1.2.3),
