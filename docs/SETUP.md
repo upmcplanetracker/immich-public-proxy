@@ -5,7 +5,7 @@ Deployment, sharing and development notes. The full list of environment variable
 ## What is different in this fork
 
 *Compared on 2026-12-24 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.8**; the two number their versions separately. This fork started from
+2026-12-21). The fork's version is **v1.1.9**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -63,6 +63,7 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
 - **Trusts proxies on private addresses by default** (`IPP_TRUST_PROXY`), so limits and logs see the visitor's own
   address. Upstream has the option, off by default.
 - **[Metrics](#metrics)** for Prometheus, off by default.
+- **Images are scanned for known vulnerabilities** (Trivy) before publishing, and the published ones again every week.
 
 ### Only in upstream
 
