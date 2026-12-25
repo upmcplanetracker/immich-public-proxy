@@ -83,6 +83,8 @@ function mimeToExt (mime: string | undefined): string {
     'image/heic': '.heic',
     'image/heif': '.heif',
     'image/avif': '.avif',
+    'image/jxl': '.jxl',
+    'image/bmp': '.bmp',
     'image/tiff': '.tiff',
     'image/svg+xml': '.svg',
     'image/x-adobe-dng': '.dng',

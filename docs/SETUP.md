@@ -5,7 +5,7 @@ Deployment, sharing and development notes. The full list of environment variable
 ## What is different in this fork
 
 *Compared on 2026-12-25 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.10**; the two number their versions separately. This fork started from
+2026-12-21). The fork's version is **v1.1.11**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -31,6 +31,9 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
   choice is remembered; `IPP_GALLERY_PAGE_SIZE` sets the starting one. "Download all" is always the whole share.
 - **Selecting across pages.** The button selects the page first, then the whole share, then nothing. The selection is
   kept from page to page, and a line under the toolbar says when photos on other pages are in it, with "Deselect all".
+- **JPEG XL thumbnails.** Immich 4 can make them. Upstream passes them on too, but names a downloaded one `.jpg`, and
+  shows nothing in a browser that can't display them. Here the file is named `.jxl`, and the page says why it's blank.
+  See [JPEG XL](#jpeg-xl).
 - **Videos the browser can't play say so**, with a download link where downloads are allowed. Upstream shows an empty player.
 
 **Uploading**
@@ -80,6 +83,17 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
   characters, and iPhone `.mov` files playing in Chrome and Edge.
 - One cookie entry per password, from [PR #327](https://github.com/alangrainger/immich-public-proxy/pull/327) by DevAkre,
   not merged upstream at the time of the comparison.
+
+### JPEG XL
+
+Immich 4 can make its thumbnails and previews as JPEG XL (**Administration > Settings > Image Settings**, one format for
+each size). IPP passes on what Immich has, so visitors need a browser that shows it: Chrome 155 or newer, or Safari 17 or
+newer. Others see a message instead of the photos. Most link previews (iMessage, WhatsApp and so on) can't show it either
+and come without a picture. If that matters, choose WebP or JPEG there. IPP logs a warning, once per start, when it comes
+across JPEG XL.
+
+Photos that are JPEG XL themselves need nothing special: visitors see Immich's preview, and a download is the original.
+They can be uploaded, too.
 
 ### Immich versions
 

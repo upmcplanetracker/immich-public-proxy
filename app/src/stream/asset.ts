@@ -7,7 +7,7 @@ import {
 } from '../immich'
 import { Response } from 'express-serve-static-core'
 import { ImageSize, IncomingShareRequest } from '../types'
-import { attachmentDisposition, enrichFromHeaders, findPositionInShare, getFilename, servedMimeFrom } from '../gallery/filename'
+import { attachmentDisposition, enrichFromHeaders, findPositionInShare, getFilename, responseMime, servedMimeFrom } from '../gallery/filename'
 import { isVideoAsset, resolveDownloadEndpoint, resolveImageEndpoint } from '../gallery/sizing'
 import { pipeline } from 'stream/promises'
 import { FILE_REQUEST_HEADERS, isFileResponse } from './immichFile'
@@ -117,6 +117,7 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
     await data.body?.cancel()
     throw new ImmichUnavailableError('A ' + data.headers.get('content-type') + ' page came back for asset ' + asset.id)
   }
+  if (subpath === '/thumbnail') noteJpegXl(data)
   // It was compressed regardless, so its length is not that of the bytes passed on
   if (data.headers.get('content-encoding')) headerList.splice(headerList.indexOf('content-length'), 1)
 
@@ -159,6 +160,16 @@ export async function assetBuffer (req: IncomingShareRequest, res: Response, ass
       log.child('stream').warn(`Stream from Immich failed for asset ${asset.id}`, e)
     }
   }
+}
+
+let notedJpegXl = false
+
+/** Tell the owner, once, that Immich makes its thumbnails or previews as JPEG XL. */
+function noteJpegXl (response: globalThis.Response): void {
+  if (notedJpegXl || responseMime(response)?.toLowerCase() !== 'image/jxl') return
+  notedJpegXl = true
+  log.child('immich').warn('Immich sends thumbnails or previews as JPEG XL. Older browsers (Chrome before 155, Safari before 17) ' +
+    'and most link previews cannot show it. For those, choose WebP or JPEG in Immich under Administration > Settings > Image Settings')
 }
 
 /**
