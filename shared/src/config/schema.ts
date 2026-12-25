@@ -322,7 +322,7 @@ export const OPTIONS: readonly OptionDef[] = [
   num('ipp.passwordMaxAttemptsPerShare', 50, 'Wrong passwords allowed per share from all visitors together before unlocking that share is refused for everyone. 0 = no limit.', { integer: true, min: 0 }, 'both'),
   num('ipp.passwordLockoutMinutes', 15, 'Window for both password limits, in minutes; the count resets when it ends.', { min: 1 }, 'both'),
   num('ipp.maxConcurrentDownloads', 2, 'Zip downloads one visitor (IP, IPv6 /64) may run at once; more get HTTP 429. 0 = no limit.', { integer: true, min: 0 }),
-  num('ipp.invalidShareLimit', 30, 'Unknown share links one visitor (IP, IPv6 /64) may try per minute before IPP stops asking Immich and answers HTTP 429. 0 = no limit.', { integer: true, min: 0 }, 'both'),
+  num('ipp.invalidShareLimit', 30, 'Unknown share links one visitor (IP, IPv6 /64) may try per minute before IPP stops asking Immich and answers HTTP 429. Links still being looked up count too. 0 = no limit.', { integer: true, min: 0 }, 'both'),
   str('ipp.cookieSecure', 'auto', 'Mark the session cookie Secure: auto = whenever the request arrived over HTTPS (X-Forwarded-Proto from a trusted proxy counts), false = never.', ['auto', 'false'], 'both'),
   num('ipp.shutdownTimeout', 8, 'Seconds to let in-flight downloads/uploads finish on stop. Keep below Podman/Docker\'s stop timeout (10 s by default).', { min: 0, max: 3600 }, 'both'),
 
@@ -376,7 +376,7 @@ export const OPTIONS: readonly OptionDef[] = [
   // --- Upload service ---
   num('ipp.upload.maxFileSize', 500, 'Largest single file accepted, in MB.', { min: 1 }, 'upload'),
   num('ipp.upload.chunkSize', 0, 'Send larger files in chunks of this many MB (for proxies with request limits). 0 = off.', { min: 0 }, 'upload'),
-  num('ipp.upload.rateLimit', 60, 'Files per minute per visitor address per share. 0 = no limit.', { min: 0 }, 'upload'),
+  num('ipp.upload.rateLimit', 60, 'Files per minute one visitor (IP, IPv6 /64) may send to one share. 0 = no limit.', { min: 0 }, 'upload'),
   num('ipp.upload.byteBudget', 10240, 'MB accepted per share per hour, all visitors together. 0 = no limit.', { min: 0 }, 'upload'),
   str('ipp.upload.filenamePrefix', 'ipp_upload_', 'Prefix added to every stored filename.', undefined, 'upload'),
   str('ipp.upload.notice', 'Uploaded photos may not appear in the gallery immediately.', 'Text shown below the upload area. Empty hides it.', undefined, 'upload'),

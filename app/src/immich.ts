@@ -18,15 +18,14 @@ import {
   ImmichUnavailableError,
   invalidPasswordResponse,
   isKey,
+  limitedShareLookup,
   log as rootLog,
   logShareView,
   maskKey,
   Password,
   renderPage,
-  recordShareMiss,
   refuseShareLookup,
   respondToInvalidRequest,
-  shareLookupWait,
   TtlLruCache
 } from '@ipp/core'
 import { ImageSize, IncomingShareRequest, TimelineBucket, TimelineBucketAssets } from './types'
@@ -97,16 +96,15 @@ export async function handleShareRequest (req: IncomingShareRequest, res: Respon
     return
   }
 
-  const wait = shareLookupWait(req.req)
-  if (wait > 0) {
-    refuseShareLookup(res, wait)
+  // Get information about the shared link via Immich API
+  const keyType = req.keyType || KeyType.key
+  const lookup = await limitedShareLookup(req.req, req.key, keyType, () => getShareByKey(req.key, req.password, keyType))
+  if (lookup.retryAfter !== undefined) {
+    refuseShareLookup(res, lookup.retryAfter)
     return
   }
-
-  // Get information about the shared link via Immich API
-  const sharedLinkRes = await getShareByKey(req.key, req.password, req.keyType || KeyType.key)
+  const sharedLinkRes = lookup.share
   if (!sharedLinkRes.valid) {
-    recordShareMiss(req.req)
     // This isn't a valid request - check the console for more information
     respondToInvalidRequest(res, 404, 'Invalid request')
     return

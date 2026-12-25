@@ -8,7 +8,7 @@ import { forwardUpload } from '../src/forward'
 import { authoriseUpload } from '../src/gate'
 import { IdleTimeoutError } from '../src/idleTimeoutStream'
 import { sendNotification, UploadNotification } from '../src/notify'
-import { Admitted, createUploadAdmission, createUploadReceiver } from '../src/receive'
+import { Admit, Admitted, createUploadAdmission, createUploadReceiver } from '../src/receive'
 import { resetConfig, setConfig, share } from './helpers'
 
 /*
@@ -110,6 +110,23 @@ describe('a visitor who hangs up', () => {
     await until(() => received.length > 0 && received[0].body.includes('x'))
     await new Promise(resolve => setTimeout(resolve, 200))
     expect(received[0].complete).toBe(false)
+  })
+})
+
+describe('the rate limit', () => {
+  const upload = (admit: Admit, ip: string) => {
+    const status = vi.fn(() => ({ json: () => {} }))
+    const req = { ip, params: { key: 'share-key' }, query: { filename: 'IMG_1.jpg' }, headers: { 'content-type': 'image/jpeg' } }
+    const admitted = admit(req as never, { status, set: () => {} } as never, share(), KeyType.key, 10)
+    return admitted ? 200 : (status.mock.calls as unknown[][])[0][0]
+  }
+
+  it('counts an IPv6 /64 as one visitor, who can pick any address in it', () => {
+    setConfig({ ipp: { upload: { rateLimit: 2 } } })
+    const admit = createUploadAdmission()
+    expect(['::1', '::2', ':aaaa::3'].map(end => upload(admit, '2001:db8:0:7' + end))).toEqual([200, 200, 429])
+    expect(upload(admit, '2001:db8:0:8::1')).toBe(200)
+    expect(upload(admit, '192.0.2.1')).toBe(200)
   })
 })
 

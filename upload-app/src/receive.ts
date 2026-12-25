@@ -1,6 +1,6 @@
 import { pipeline, Readable } from 'stream'
 import { Response } from 'express-serve-static-core'
-import { countMetric, finishBeforeExit, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
+import { addressBucket, countMetric, finishBeforeExit, KeyType, log as rootLog, maskKey, respondToInvalidRequest, RouteRequest, SharedLink } from '@ipp/core'
 import { askName, byteBudget, fieldSeparator, filenamePrefix, maxFileSize, rateLimit } from './config'
 import { uploaderSlug, uploadFilename } from './filename'
 import { ForwardResult, forwardUpload, IncomingUpload } from './forward'
@@ -89,7 +89,7 @@ export type Admit = (req: RouteRequest, res: Response, link: SharedLink, keyType
  * upload has been answered when this returns undefined.
  */
 export function createUploadAdmission (): Admit {
-  // Keyed on address and share; behind a reverse proxy every visitor has the proxy's address
+  // Keyed on address (IPv6: per /64) and share
   const rate = createWindowBudget({ limit: rateLimit(), windowMs: 60_000 })
   const budget = createWindowBudget({ limit: byteBudget(), windowMs: 60 * 60_000 })
   const maxBytes = maxFileSize()
@@ -135,7 +135,7 @@ export function createUploadAdmission (): Admit {
 
     // Charged only once the request is one the service would take, so a
     // stream of malformed requests cannot use up everyone's allowance
-    const rated = rate(req.ip + ':' + shareId)
+    const rated = rate(addressBucket(req.ip) + ' ' + shareId)
     if (!rated.ok) {
       res.set('Retry-After', String(rated.retryAfterSeconds))
       refuse(res, 429, 'Too many uploads. Wait a moment and try again.')

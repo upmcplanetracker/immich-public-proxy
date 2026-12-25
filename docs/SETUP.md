@@ -4,8 +4,8 @@ Deployment, sharing and development notes. The full list of environment variable
 
 ## What is different in this fork
 
-*Compared on 2026-12-24 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.9**; the two number their versions separately. This fork started from
+*Compared on 2026-12-25 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
+2026-12-21). The fork's version is **v1.1.10**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -44,7 +44,9 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
 - `IPP_ALLOW_DOWNLOAD` also refuses direct `/original` URLs, rather than only hiding the buttons.
 - Wrong passwords count per visitor (10 by default; IPv6 per /64) and also per share across all visitors (50). Upstream
   has the first limit, at 50.
-- Limits on unknown share links and on archive downloads running at once per visitor.
+- Limits on unknown share links and on archive downloads running at once per visitor. The first also holds when the
+  guesses are sent all at once (before v1.1.10 they all reached Immich).
+- The upload limit counts an IPv6 visitor by their /64, not by an address they can change for every file.
 - A strict Content-Security-Policy with no inline scripts, `Referrer-Policy: same-origin`, and framing protection on
   every page.
 - The session cookie is `Secure` over HTTPS and encrypted with AES-256-GCM (upstream: AES-256-CBC). Shares with the

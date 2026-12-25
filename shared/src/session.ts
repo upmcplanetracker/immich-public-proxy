@@ -10,7 +10,7 @@ import { log } from './utils/log'
 import { getConfigOption, getNumericConfigOption } from './config/access'
 import { addressBucket } from './utils/clientAddress'
 import { FailureLimiter } from './utils/failureLimiter'
-import { recordShareMiss, refuseShareLookup, shareLookupWait } from './utils/shareLookupLimit'
+import { limitedShareLookup, refuseShareLookup } from './utils/shareLookupLimit'
 import { maskKey } from './utils/mask'
 import { toString } from './utils/text'
 
@@ -300,12 +300,6 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     return
   }
 
-  const lookupWait = shareLookupWait(req)
-  if (lookupWait > 0) {
-    refuseShareLookup(res, lookupWait)
-    return
-  }
-
   const guess = new Guess(req, key, keyType)
   const wait = guess.wait()
   if (wait > 0) {
@@ -316,9 +310,9 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
   }
 
   guess.count()
-  let result
+  let lookup
   try {
-    result = await fetchSharedLink(key, keyType, password)
+    lookup = await limitedShareLookup(req, key, keyType, () => fetchSharedLink(key, keyType, password))
   } catch (e) {
     guess.takeBack()
     log.child('share').error('Could not check a password for share ' + maskKey(key) + ' with Immich', e)
@@ -326,13 +320,17 @@ export async function unlockHandler (req: Request, res: Response): Promise<void>
     res.status(503).send()
     return
   }
-  if (!result.valid) {
+  if (lookup.retryAfter !== undefined) {
     guess.takeBack()
-    recordShareMiss(req)
+    refuseShareLookup(res, lookup.retryAfter)
+    return
+  }
+  if (!lookup.share.valid) {
+    guess.takeBack()
     res.status(404).send()
     return
   }
-  if (result.passwordRequired) {
+  if (lookup.share.passwordRequired) {
     guess.logWrong()
     res.status(401).send()
     return
