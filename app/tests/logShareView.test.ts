@@ -48,4 +48,11 @@ describe('logShareView', () => {
     expect(lines[0]).not.toMatch(/\n/)
     expect(lines[0].length).toBeLessThan(300)
   })
+
+  it('strips terminal codes that a header can carry as one character', () => {
+    const lines = capture()
+    // Bytes from 0x80 are allowed in a header; Node decodes 0x9b to U+009B, which many terminals read as ESC [
+    logShareView(req('1.2.3.4', '\u009b2J\u009b31mMozilla'), 'Viewed', 'abcdefghij', KeyType.key, link(2, 'Trip\u202e'))
+    expect(lines[0]).toMatch(/"Trip" \(2 items\) from 1\.2\.3\.4 - 2J 31mMozilla$/)
+  })
 })

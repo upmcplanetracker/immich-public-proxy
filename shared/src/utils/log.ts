@@ -1,11 +1,13 @@
 import dayjs from 'dayjs'
+import { oneLine } from './text'
 
 /*
   Levelled, component-tagged logger shared by IPP and the upload service.
 
-  Output format, one line per message:
+  Output format, one line per message (a stack trace at debug goes on in
+  indented lines, so nothing in a message can pass for a line of its own):
 
-    2026-12-01 20:45:12.345 -05:00 INFO  [immich] Serving link abc123
+    2026-12-01 20:45:12.345 -05:00 INFO  [ipp] Immich Public Proxy listening on port 3000
 
   - Level threshold from `LOG_LEVEL`: error | warn | info (default) | debug | trace.
   - Timestamps are local time as set by `TZ` (e.g. `TZ=America/New_York`), with
@@ -112,8 +114,9 @@ export function describeError (e: unknown): string {
 
 function write (level: LogLevel, component: string, message: string, err?: unknown): void {
   if (!isLevelEnabled(level)) return
-  const line = logTimestamp() + ' ' + level.toUpperCase().padEnd(5) + ' [' + component + '] ' + message +
-    (err === undefined ? '' : ': ' + describeError(err))
+  const text = message + (err === undefined ? '' : ': ' + describeError(err))
+  const line = logTimestamp() + ' ' + level.toUpperCase().padEnd(5) + ' [' + component + '] ' +
+    text.trimEnd().split(/\r?\n/).map(part => oneLine(part).trimEnd()).join('\n    ')
   if (level === 'error') console.error(line)
   else if (level === 'warn') console.warn(line)
   else console.log(line)

@@ -74,6 +74,33 @@ describe('log levels', () => {
   })
 })
 
+describe('text from outside in a log line', () => {
+  it('stays on its line, without terminal codes', () => {
+    const lines = capture()
+    log.warn('Album "\u001b[2JTrip\u202e\u2028x\u009b31m\ud83d" 👨\u200d👩')
+    expect(lines).toHaveLength(1)
+    expect(lines[0][1]).toMatch(/ WARN {2}\[ipp\] Album " \[2JTrip x 31m " 👨\u200d👩$/u)
+  })
+
+  it('cannot start a line of its own, in a message or an error', () => {
+    const lines = capture()
+    const forged = '\n2026-12-28 09:00:00.000 -05:00 ERROR [ipp] forged\r\n'
+    log.info('Bad request: ' + forged, new Error('Unexpected token "' + forged + '"'))
+    const [first, ...rest] = lines[0][1].split('\n')
+    expect(first).toMatch(/ INFO {2}\[ipp\] Bad request:$/)
+    expect(rest.length).toBeGreaterThan(1)
+    for (const line of rest) expect(line).toMatch(/^ {4}/)
+    expect(lines[0][1]).not.toContain('\r')
+  })
+
+  it('keeps a stack trace readable at debug', () => {
+    const lines = capture()
+    setLogLevel('debug')
+    log.error('failed', new Error('boom'))
+    expect(lines[0][1]).toMatch(/failed: Error: boom\n {4,}at /)
+  })
+})
+
 describe('heartbeat', () => {
   afterEach(() => {
     stopHeartbeat()

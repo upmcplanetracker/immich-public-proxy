@@ -4,8 +4,8 @@ Deployment, sharing and development notes. The full list of environment variable
 
 ## What is different in this fork
 
-*Compared on 2026-12-25 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.11**; the two number their versions separately. This fork started from
+*Compared on 2026-12-28 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
+2026-12-21). The fork's version is **v1.1.13**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -64,7 +64,8 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
 - **Logging rewritten.** Levels are `LOG_LEVEL=error|warn|info|debug|trace`. Timestamps use local time (set `TZ`),
   with milliseconds and the UTC offset. Each line has a component tag (`[immich]`, `[share]`, `[zip]`, `[upload]`,
   `[http]`). Share keys are always shortened in logs. `debug` adds a per-request access log. Startup logs the Immich
-  version and API set.
+  version and API set. Browser names, album titles and error messages can't fake a log line or send codes to your
+  terminal.
 - **Trusts proxies on private addresses by default** (`IPP_TRUST_PROXY`), so limits and logs see the visitor's own
   address. Upstream has the option, off by default.
 - **[Metrics](#metrics)** for Prometheus, off by default.
@@ -289,8 +290,8 @@ share links it hands out. It doesn't move Immich. With Immich at `immich.example
 5. Keep `immich.example.com` on your LAN or VPN if you can. Immich still answers `/share/<key>` on its own domain, so
    if it is public, IPP is a second way in rather than the only one.
 
-Check: open a new share link in a private window. The address should be `photos.*`, and with `LOG_LEVEL=debug` IPP
-logs `Serving share abc123… (N items)` and an `[http]` line with your public IP.
+Check: open a new share link in a private window. The address should be `photos.*`, and IPP logs
+`Viewed share abc123… (N items) from` and your public IP.
 
 To migrate from upstream's `config.json`, write each JSON path in upper snake case: `ipp.gallery.singleImage` becomes
 `IPP_GALLERY_SINGLE_IMAGE`, and `ipp.upload.maxFileSize` becomes `IPP_UPLOAD_MAX_FILE_SIZE`.

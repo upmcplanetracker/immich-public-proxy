@@ -272,12 +272,6 @@ function ratioToDimensions (ratio: number): { width: number, height: number } {
 }
 
 /**
- * Map a columnar `GET /timeline/bucket` response into grid-only `Asset`s.
- * Only the fields needed to render the gallery grid are populated; exif /
- * filename / mime are filled in lazily on lightbox open (`needsDetail`).
- * `key` / `keyType` / `password` are stamped by the caller.
- */
-/**
  * Reconstruct an asset's timezone-agnostic local timestamp from its UTC
  * `fileCreatedAt` and `localOffsetHours`. Returns an ISO string whose date /
  * time portion reads as the photographer's local wall-clock (the `Z` suffix is
@@ -314,6 +308,12 @@ function isUsableBucket (body: unknown): body is TimelineBucketAssets {
     .every(name => columns[name] == null || (Array.isArray(columns[name]) && columns[name].length === count))
 }
 
+/**
+ * Map a columnar `GET /timeline/bucket` response into grid-only `Asset`s.
+ * Only the fields needed to render the gallery grid are populated; exif /
+ * filename / mime are filled in lazily on lightbox open (`needsDetail`).
+ * `key` / `keyType` / `password` are stamped by the caller.
+ */
 function timelineBucketToAssets (bucket: TimelineBucketAssets): Asset[] {
   const assets: Asset[] = []
   const count = bucket.id.length

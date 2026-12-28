@@ -14,7 +14,7 @@
 
 import 'dotenv/config'
 import { parseArgs } from 'util'
-import { apiUrl, ConfigError, connectionHint, describeError, immichUpdateNote, loadConfig } from '@ipp/core'
+import { apiUrl, ConfigError, connectionHint, describeError, immichUpdateNote, loadConfig, oneLine } from '@ipp/core'
 import { fieldSeparator, filenamePrefix } from './config'
 import { isUsableSeparator, readUploadFilename, storedPrefix } from './filename'
 
@@ -316,7 +316,7 @@ export async function main (argv: string[]): Promise<number> {
   if (!parent) return usage('The parent tag is empty.')
 
   try {
-    await tagUploads({ apiKey, apply: !!values.apply, parent, prefix, separator, print: line => console.log(line) })
+    await tagUploads({ apiKey, apply: !!values.apply, parent, prefix, separator, print: line => console.log(oneLine(line)) })
     return 0
   } catch (e) {
     if (!(e instanceof ImmichError)) throw e
