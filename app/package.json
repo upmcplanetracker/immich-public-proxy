@@ -48,10 +48,10 @@
     "eslint": "^10.17.0",
     "neostandard": "^0.14.2",
     "photoswipe": "^5.4.4",
-    "three": "~0.185.1",
+    "three": "~0.188.0",
     "tsx": "^4.23.16",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
   }
 }
