@@ -2,11 +2,11 @@ import type { Request } from 'express'
 import { KeyType, SharedLink } from '../types'
 import { log } from './log'
 import { maskKey } from './mask'
+import { oneLine } from './text'
 
-/** Drop control characters and cap the length, so a visitor-supplied header can't forge or flood log lines. */
+/** One line, capped in length, so a visitor-supplied header can't forge or flood log lines. */
 function cleanForLog (value: unknown, max: number): string {
-  // eslint-disable-next-line no-control-regex
-  const text = String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+  const text = oneLine(String(value ?? '')).trim()
   return text.length > max ? text.slice(0, max) + '…' : text
 }
 

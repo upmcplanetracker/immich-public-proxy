@@ -12,6 +12,22 @@ export function escapeHtml (str: string): string {
     .replace(/'/g, '&#039;')
 }
 
+/** Control characters, line and paragraph separators, and halves of a character. */
+const UNPRINTABLE = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]+/gu
+/** Invisible formatting such as direction marks, but not the joiners some scripts and emoji need. */
+const INVISIBLE = /(?![\u200c\u200d])\p{Cf}/gu
+
+/**
+ * `text` as one harmless line for a log or a terminal. Browser names, album
+ * titles and error messages are other people's text: a line break in one could
+ * fake a log line, and a terminal code clear or rewrite the screen of whoever
+ * reads the log. A browser name can carry such a code as a single character
+ * above 0x7f, which HTTP allows in a header.
+ */
+export function oneLine (text: string): string {
+  return text.replace(UNPRINTABLE, ' ').replace(INVISIBLE, '')
+}
+
 /**
  * Serialise a value as JSON that is safe to embed inside an inline `<script>`
  * block. `JSON.stringify` does not escape `<`, so a string value containing
