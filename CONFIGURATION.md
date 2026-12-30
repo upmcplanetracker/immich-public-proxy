@@ -113,7 +113,7 @@ The **App** column says which container reads the variable: IPP, the upload serv
 | `IPP_UPLOAD_MAX_FILE_SIZE` | `500` | number &gt;= 1 | Upload | Largest single file accepted, in MB. |
 | `IPP_UPLOAD_CHUNK_SIZE` | `0` | number &gt;= 0 | Upload | Send larger files in chunks of this many MB (for proxies with request limits). 0 = off. |
 | `IPP_UPLOAD_RATE_LIMIT` | `60` | number &gt;= 0 | Upload | Files per minute one visitor (IP, IPv6 /64) may send to one share. 0 = no limit. |
-| `IPP_UPLOAD_BYTE_BUDGET` | `10240` | number &gt;= 0 | Upload | MB accepted per share per hour, all visitors together. 0 = no limit. |
+| `IPP_UPLOAD_BYTE_BUDGET` | `10240` | number &gt;= 0 | Upload | MB accepted per share per hour, all visitors together. A file counts once its last byte has been sent, even if the visitor cancels then. 0 = no limit. |
 | `IPP_UPLOAD_FILENAME_PREFIX` | `ipp_upload_` | text | Upload | Prefix added to every stored filename. |
 | `IPP_UPLOAD_NOTICE` | `Uploaded photos may not appear in the gallery immediately.` | text | Upload | Text shown below the upload area. Empty hides it. |
 | `IPP_UPLOAD_ASK_NAME` | `true` | true \| false | Upload | Show the optional "Your name" field; the name goes into the stored filename. |

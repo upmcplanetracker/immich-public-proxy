@@ -20,8 +20,11 @@ const log = rootLog.child('upload')
   The uploads in progress are the service's only state, held in memory and
   lost on a restart. An upload is cancelled, and its byte budget given back,
   unless each chunk's worth of new bytes arrives in time. Only new bytes
-  count, so keeping an upload open costs the sender real bandwidth. After the
-  last byte, the same timer limits the wait for Immich's answer.
+  count, so keeping an upload open costs the sender real bandwidth.
+
+  After the last byte, Immich may store the file whatever the visitor does
+  next. From then on the visitor cannot cancel, the same timer limits the
+  wait for Immich's answer, and the byte budget is not given back.
 */
 
 /*
@@ -93,13 +96,16 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
     if (uploads.get(id) === upload) uploads.delete(id)
   }
 
+  /** Whether every byte has gone to Immich, which may then store the file. */
+  const allSent = (upload: ChunkedUpload) => upload.offset === upload.admitted.size
+
   function abort (id: string, upload: ChunkedUpload) {
     remove(id, upload)
     upload.writer?.destroy()
     upload.controller.abort()
     upload.body.destroy()
-    upload.admitted.release()
-    countMetric('ipp_uploads_total', 'cancelled')
+    if (!allSent(upload)) upload.admitted.release()
+    countMetric('ipp_uploads_total', allSent(upload) ? 'failed' : 'cancelled')
   }
 
   /** Expire an upload that has gone quiet, or a finished one whose answer has had time to be fetched. */
@@ -111,7 +117,10 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
         remove(id, upload)
         return
       }
-      log.warn('Dropped upload ' + upload.admitted.filename + ': no chunk completed in ' + Math.round(idleMs / 1000) + ' s')
+      const waited = Math.round(idleMs / 1000) + ' s'
+      log.warn(allSent(upload)
+        ? 'No answer from Immich for upload ' + upload.admitted.filename + ' in ' + waited + '; it may be stored'
+        : 'Dropped upload ' + upload.admitted.filename + ': no chunk completed in ' + waited)
       abort(id, upload)
     }, idleMs)
   }
@@ -177,7 +186,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
       }
       if (upload.answer) return finished(id, upload, upload.answer)
       // Every byte is in, and Immich has yet to answer
-      if (upload.offset === upload.admitted.size) {
+      if (allSent(upload)) {
         if (length <= opts.chunkSize) await discard(chunk)
         const result = await upload.result
         return uploads.get(id) === upload ? { kind: 'finished', admitted: upload.admitted, result, repeat: true } : { kind: 'gone' }
@@ -208,7 +217,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
           if (!fresh.length) continue
           const ready = upload.body.write(fresh)
           upload.offset += fresh.length
-          if (upload.offset - upload.armedAt >= opts.chunkSize || upload.offset === upload.admitted.size) arm(id, upload)
+          if (upload.offset - upload.armedAt >= opts.chunkSize || allSent(upload)) arm(id, upload)
           if (!ready) await drained(upload.body)
           if (upload.answer || upload.body.destroyed) break
         }
@@ -220,7 +229,7 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
       upload.writer = undefined
       if (uploads.get(id) !== upload) return { kind: 'gone' }
       if (upload.answer) return finished(id, upload, upload.answer)
-      if (upload.offset === upload.admitted.size) {
+      if (allSent(upload)) {
         upload.body.end()
         const result = await finishBeforeExit(upload.result)
         return uploads.get(id) === upload ? finished(id, upload, result) : { kind: 'gone' }
@@ -231,7 +240,8 @@ export function createChunkedUploads (opts: { chunkSize: number, idleMs?: number
     cancel (id, shareKey) {
       const upload = uploads.get(id)
       if (!upload || upload.shareKey !== shareKey) return false
-      if (!upload.settled) abort(id, upload)
+      // After the last byte the upload runs on to Immich's answer, so a stored file is still logged and notified
+      if (!upload.settled && !allSent(upload)) abort(id, upload)
       return true
     }
   }

@@ -377,7 +377,7 @@ export const OPTIONS: readonly OptionDef[] = [
   num('ipp.upload.maxFileSize', 500, 'Largest single file accepted, in MB.', { min: 1 }, 'upload'),
   num('ipp.upload.chunkSize', 0, 'Send larger files in chunks of this many MB (for proxies with request limits). 0 = off.', { min: 0 }, 'upload'),
   num('ipp.upload.rateLimit', 60, 'Files per minute one visitor (IP, IPv6 /64) may send to one share. 0 = no limit.', { min: 0 }, 'upload'),
-  num('ipp.upload.byteBudget', 10240, 'MB accepted per share per hour, all visitors together. 0 = no limit.', { min: 0 }, 'upload'),
+  num('ipp.upload.byteBudget', 10240, 'MB accepted per share per hour, all visitors together. A file counts once its last byte has been sent, even if the visitor cancels then. 0 = no limit.', { min: 0 }, 'upload'),
   str('ipp.upload.filenamePrefix', 'ipp_upload_', 'Prefix added to every stored filename.', undefined, 'upload'),
   str('ipp.upload.notice', 'Uploaded photos may not appear in the gallery immediately.', 'Text shown below the upload area. Empty hides it.', undefined, 'upload'),
   bool('ipp.upload.askName', true, 'Show the optional "Your name" field; the name goes into the stored filename.', 'upload'),

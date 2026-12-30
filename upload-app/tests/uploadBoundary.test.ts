@@ -4,11 +4,11 @@ import { createServer, IncomingMessage, request, Server, ServerResponse } from '
 import type { AddressInfo } from 'net'
 import { KeyType, setLogLevel } from '@ipp/core'
 import { createChunkedUploads } from '../src/chunked'
-import { forwardUpload } from '../src/forward'
+import { ForwardResult, forwardUpload } from '../src/forward'
 import { authoriseUpload } from '../src/gate'
 import { IdleTimeoutError } from '../src/idleTimeoutStream'
 import { sendNotification, UploadNotification } from '../src/notify'
-import { Admit, Admitted, createUploadAdmission, createUploadReceiver } from '../src/receive'
+import { Admit, Admitted, createUploadAdmission, createUploadReceiver, finishUpload } from '../src/receive'
 import { resetConfig, setConfig, share } from './helpers'
 
 /*
@@ -161,7 +161,7 @@ describe('forwardUpload', () => {
       res.write('{"id":')
       setTimeout(() => res.destroy(), 20)
     })
-    expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 503 })
+    expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 503, unanswered: true })
   })
 
   it('does not take a visitor who stalled for Immich being away', async () => {
@@ -178,7 +178,22 @@ describe('forwardUpload', () => {
   it('says 503 when Immich cannot be reached, which the page retries', async () => {
     process.env.IMMICH_URL = 'http://127.0.0.1:9'
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 503 })
+    expect(await forwardUpload(permit, file(bytes(10), 10), new AbortController().signal)).toMatchObject({ ok: false, status: 503, unanswered: false })
+  })
+})
+
+describe('finishUpload', () => {
+  const failed: ForwardResult = { ok: false, status: 503, reason: 'Could not reach Immich' }
+  const response = () => ({ set () { return this }, status () { return this }, json () { return this } }) as never
+  const admitted = () => ({ release: vi.fn() }) as unknown as Admitted
+
+  it('gives the budget back for a file Immich did not take, and keeps it for one it may have stored', () => {
+    const refused = admitted()
+    finishUpload(response(), refused, failed)
+    expect(refused.release).toHaveBeenCalledOnce()
+    const unanswered = admitted()
+    finishUpload(response(), unanswered, { ...failed, unanswered: true })
+    expect(unanswered.release).not.toHaveBeenCalled()
   })
 })
 
