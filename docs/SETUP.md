@@ -4,8 +4,8 @@ Deployment, sharing and development notes. The full list of environment variable
 
 ## What is different in this fork
 
-*Compared on 2026-12-28 with upstream **4.3.1** (commit [`97900cb`](https://github.com/alangrainger/immich-public-proxy/commit/97900cb),
-2026-12-21). The fork's version is **v1.1.14**; the two number their versions separately. This fork started from
+*Compared on 2026-12-30 with upstream **4.3.2** (commit [`56772cf`](https://github.com/alangrainger/immich-public-proxy/commit/56772cf),
+2026-12-30). The fork's version is **v1.1.15**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -82,6 +82,10 @@ change the code yourself, point `SOURCE_URL` in `shared/src/view/source.tsx` at 
   preview; `IPP_MAX_ZOOM_QUALITY=fullsize` makes it sharper.
 - All spellings of a share key count as one for the password limit (GHSA-mjj4-p2jx-fmg2), custom links with any
   characters, and iPhone `.mov` files playing in Chrome and Edge.
+- An upload cancelled after its last byte is still stored by Immich. It now counts against `IPP_UPLOAD_BYTE_BUDGET`,
+  is logged, and the owner is notified (4.3.2, GHSA-m866-8q4q-g44p). Here only uploads sent in chunks were affected.
+- Pages follow the device when it switches between light and dark
+  ([PR #333](https://github.com/alangrainger/immich-public-proxy/pull/333) by Awesome-E).
 - One cookie entry per password, from [PR #327](https://github.com/alangrainger/immich-public-proxy/pull/327) by DevAkre,
   not merged upstream at the time of the comparison.
 

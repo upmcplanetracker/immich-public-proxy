@@ -176,7 +176,8 @@ const UNAVAILABLE_RETRY_SECONDS = 5
 /** Answer the visitor with Immich's result, and notify the owner of a stored file. */
 export function finishUpload (res: Response, admitted: Admitted, result: ForwardResult): void {
   if (!result.ok) {
-    admitted.release()
+    // Immich may have stored a file it had in full, so those bytes stay counted
+    if (!result.unanswered) admitted.release()
     countMetric('ipp_uploads_total', result.status === 499 ? 'cancelled' : 'failed')
     if (result.status === 503) countMetric('ipp_immich_unavailable_total')
     // The visitor hung up; there is nobody left to answer

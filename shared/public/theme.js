@@ -5,25 +5,27 @@
 // Loaded as a blocking <script src> in <head> (not inline) so the
 // Content-Security-Policy can stay `script-src 'self'`.
 (function () {
-  try {
-    const key = 'color-theme';
-    let theme = localStorage.getItem(key);
-    if (!theme) {
-      theme = { value: 'light', system: true };
-    } else if (theme === 'dark' || theme === 'light') {
-      theme = { value: theme, system: false };
-      localStorage.setItem(key, JSON.stringify(theme));
-    } else {
-      theme = JSON.parse(theme);
+  const dark = window.matchMedia('(prefers-color-scheme: dark)');
+  function updateTheme () {
+    try {
+      const key = 'color-theme';
+      let theme = localStorage.getItem(key);
+      if (!theme) {
+        theme = { value: 'light', system: true };
+      } else if (theme === 'dark' || theme === 'light') {
+        theme = { value: theme, system: false };
+        localStorage.setItem(key, JSON.stringify(theme));
+      } else {
+        theme = JSON.parse(theme);
+      }
+      const v = theme.system ? (dark.matches ? 'dark' : 'light') : theme.value;
+      document.documentElement.classList.toggle('dark', v === 'dark');
+      document.documentElement.dataset.theme = v;
+    } catch (e) {
+      // localStorage blocked or corrupt: keep the light default
     }
-    let v = theme.value;
-    if (theme.system) {
-      v = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    if (v === 'dark') document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-    document.documentElement.dataset.theme = v;
-  } catch (e) {
-    // localStorage blocked or corrupt: keep the light default
   }
+  updateTheme();
+  // Follow the device when it changes, for example at sunset
+  dark.addEventListener('change', updateTheme);
 })()

@@ -24,11 +24,17 @@ export interface IncomingUpload {
 
 export type ForwardResult =
   | { ok: true, status: 'created' | 'duplicate', id: string, bytes: number }
-  | { ok: false, status: number, reason: string }
+  | {
+    ok: false
+    status: number
+    reason: string
+    /** Immich had the whole file and its answer never came, so it may have stored it. */
+    unanswered?: boolean
+  }
 
 export const NOT_ACCEPTING_UPLOADS = 'This share does not accept uploads'
 
-const UNREACHABLE: ForwardResult = { ok: false, status: 503, reason: 'Could not reach Immich' }
+const UNREACHABLE = { ok: false, status: 503, reason: 'Could not reach Immich' } as const
 
 /** Thrown by the body generator when an upload runs past `maxBytes`. */
 class UploadTooLargeError extends Error {}
@@ -128,7 +134,7 @@ export async function forwardUpload (permit: UploadPermit, upload: IncomingUploa
     // The visitor's connection, not Immich's; `receive.ts` has logged it
     if (causedBy(e, IdleTimeoutError)) return { ok: false, status: 408, reason: 'The connection was too slow' }
     log.warn('Upload to Immich failed for ' + upload.filename + ': ' + describeError(e) + '. ' + connectionHint(e))
-    return UNREACHABLE
+    return { ...UNREACHABLE, unanswered: counter.bytes === upload.maxBytes }
   }
 
   let text: string
@@ -137,7 +143,7 @@ export async function forwardUpload (permit: UploadPermit, upload: IncomingUploa
   } catch (e) {
     // Immich may have stored the file; sending it again gets a clear answer, as it recognises the checksum
     log.warn('Lost the answer from Immich for upload ' + upload.filename + ' (status ' + res.status + '): ' + describeError(e))
-    return UNREACHABLE
+    return { ...UNREACHABLE, unanswered: counter.bytes === upload.maxBytes }
   }
   const body = parseAnswer(text)
   const result = replyForImmichStatus(res.status, body)
