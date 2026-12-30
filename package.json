@@ -16,6 +16,6 @@
     "docs:config": "tsc -b shared && node scripts/gen-config-docs.js"
   },
   "overrides": {
-    "minimatch@^10.2.2": "^11.0.10"
+    "minimatch@^10.2.2": "^11.0.25"
   }
 }
