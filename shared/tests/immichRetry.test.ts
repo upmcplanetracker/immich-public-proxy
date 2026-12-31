@@ -5,7 +5,7 @@ import { setLogLevel } from '../src/utils/log'
 // Connection retry, outage logging and the startup wait loop.
 
 function refused () {
-  return Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 192.168.1.39:2283'), { code: 'ECONNREFUSED' }) })
+  return Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 192.0.2.10:2283'), { code: 'ECONNREFUSED' }) })
 }
 
 function jsonResponse (body: unknown, status = 200) {
