@@ -5,7 +5,7 @@ Deployment, sharing and development notes. The full list of environment variable
 ## What is different in this fork
 
 *Compared on 2026-12-30 with upstream **4.3.2** (commit [`d0d79da`](https://github.com/alangrainger/immich-public-proxy/commit/d0d79da),
-2026-12-30). The fork's version is **v1.1.16**; the two number their versions separately. This fork started from
+2026-12-30). The fork's version is **v1.1.17**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
