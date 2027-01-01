@@ -5,7 +5,7 @@ Deployment, sharing and development notes. The full list of environment variable
 ## What is different in this fork
 
 *Compared on 2026-12-30 with upstream **4.3.2** (commit [`d0d79da`](https://github.com/alangrainger/immich-public-proxy/commit/d0d79da),
-2026-12-30). The fork's version is **v1.1.17**; the two number their versions separately. This fork started from
+2026-12-30). The fork's version is **v1.1.18**; the two number their versions separately. This fork started from
 upstream 4.2.0 in December 2026. Upstream may have changed since.*
 
 Both are licensed under AGPL-3.0, which requires a fork to keep the same license. The gallery, upload and
@@ -134,7 +134,7 @@ git tag v1.2.0 && git push origin v1.2.0
 
 **Dependabot** (`.github/dependabot.yml`) opens weekly PRs on Mondays for npm, the Docker base image and GitHub
 Actions. Minor and patch updates are grouped, one PR per ecosystem; majors get their own PR. Merging doesn't publish;
-the update ships with your next release tag.
+the update ships with your next release tag. The base image is pinned to a digest, so its updates only come this way.
 
 **Checks** (`.github/workflows/check.yaml`) run on every PR and every push to main: lint, build, unit tests, and a
 build and start of both images.
